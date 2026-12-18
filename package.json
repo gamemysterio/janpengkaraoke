@@ -1,0 +1,21 @@
+{
+  "name": "janpengkaraoke",
+  "version": "1.0.0",
+  "private": true,
+  "description": "JanpengKaraoke - local-first karaoke queue console, QR song requests and YouTube stage player.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "concurrently -k -n relay,web -c magenta,cyan \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:web": "vite",
+    "dev:server": "node --env-file-if-exists=.env --watch server/index.mjs",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "start": "node --env-file-if-exists=.env server/index.mjs",
+    "typecheck": "tsc --noEmit",
+    "icons": "node scripts/generate-icons.mjs",
+    "test": "vitest run && node --test tests/relay.test.mjs",
+    "cap:sync": "npm run build && cap sync",
+    "cap:android": "npm run cap:sync && cap open android"
+  }
+}

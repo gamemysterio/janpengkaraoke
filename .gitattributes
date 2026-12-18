@@ -1,0 +1,11 @@
+# Keep one consistent (LF) line ending for everything text, on every OS.
+# Windows checkouts stay LF so the nginx/systemd examples deploy cleanly.
+* text=auto eol=lf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.woff binary
+*.woff2 binary

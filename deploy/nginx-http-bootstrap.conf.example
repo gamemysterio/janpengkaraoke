@@ -1,0 +1,24 @@
+# Bootstrap server block used ONLY to obtain the first certificate with certbot.
+# Save as /etc/nginx/sites-available/janpengkaraoke, enable it, then run:
+#   sudo certbot certonly --webroot -w /var/www/letsencrypt -d karaoke.45-136-236-132.sslip.io
+# After the certificate exists, swap this file for deploy/nginx.conf.example.
+#
+# Replace every occurrence of karaoke.45-136-236-132.sslip.io with your own
+# sslip.io hostname (dashes = dots of the server's public IPv4, e.g.
+# 203-0-113-7.sslip.io or the dotted form 203.0.113.7.sslip.io).
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name karaoke.45-136-236-132.sslip.io;
+
+    root /var/www/letsencrypt;
+
+    location ^~ /.well-known/acme-challenge/ {
+        default_type "text/plain";
+    }
+
+    location / {
+        return 404;
+    }
+}

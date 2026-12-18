@@ -1,0 +1,380 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import type {
+  HostSettings,
+  HostState,
+  PresenceGuest,
+  QueueItemRow,
+  VideoInfo,
+} from "../db/types";
+import { loadHostState, parseBackup, saveHostState, serializeBackup } from "../db/localDb";
+import {
+  advanceQueue,
+  applyPresence,
+  approveItem,
+  approvedItems,
+  buildPublicSnapshot,
+  groupCounts as computeGroupCounts,
+  historyItems,
+  pendingItems,
+  playItem,
+  playingItem,
+  rejectItem,
+  renameHost as renameHostInState,
+  requestSong,
+  rotateGroupToken,
+  setGroupEnabled,
+  updateSettings as updateSettingsInState,
+} from "../queue/engine";
+import { openRelay, resolveRelayUrl, type RelayHandle } from "../net/relayClient";
+import type { GuestToHostMessage, HostToGuestMessage, ServerMessage } from "../net/protocol";
+import { buildJoinUrl } from "../lib/links";
+import { formatTimestampForFile } from "../lib/format";
+
+export type HostConnStatus = "connecting" | "online" | "offline";
+
+export interface ToastItem {
+  id: number;
+  text: string;
+  tone: "ok" | "info" | "warn" | "error";
+}
+
+interface HostContextValue {
+  state: HostState;
+  status: HostConnStatus;
+  relayUrl: string;
+  guests: PresenceGuest[];
+  nearEndItemId: string | null;
+  pending: QueueItemRow[];
+  approved: QueueItemRow[];
+  playing: QueueItemRow | null;
+  history: QueueItemRow[];
+  groupCounts: Record<number, number>;
+  joinUrls: Record<number, string>;
+  toasts: ToastItem[];
+  pushToast: (text: string, tone?: ToastItem["tone"]) => void;
+  dismissToast: (id: number) => void;
+  renameHost: (name: string) => void;
+  updateSettings: (patch: Partial<HostSettings>) => void;
+  approve: (id: string) => void;
+  reject: (id: string) => void;
+  playNow: (id: string) => void;
+  playNext: () => void;
+  skipCurrent: () => void;
+  handleVideoEnded: () => void;
+  markNearEnd: (id: string) => void;
+  toggleGroup: (groupNumber: number) => void;
+  rotateQr: (groupNumber: number) => void;
+  exportBackup: () => void;
+  importBackup: (text: string) => boolean;
+}
+
+const HostContext = createContext<HostContextValue | null>(null);
+
+export function HostProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<HostState>(() => loadHostState());
+  const stateRef = useRef(state);
+  const [status, setStatus] = useState<HostConnStatus>("connecting");
+  const [guests, setGuests] = useState<PresenceGuest[]>([]);
+  const [nearEndItemId, setNearEndItemId] = useState<string | null>(null);
+  const [relayGeneration, setRelayGeneration] = useState(0);
+  const relayRef = useRef<RelayHandle | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastSeq = useRef(0);
+
+  // A brand-new host must be persisted immediately so its host ID and QR
+  // links survive a page refresh even before the first action.
+  useEffect(() => {
+    saveHostState(stateRef.current);
+  }, []);
+
+  const dismissToast = useCallback((id: number) => {
+    setToasts((list) => list.filter((toast) => toast.id !== id));
+  }, []);
+
+  const pushToast = useCallback((text: string, tone: ToastItem["tone"] = "info") => {
+    toastSeq.current += 1;
+    const id = toastSeq.current;
+    setToasts((list) => [...list.slice(-2), { id, text, tone }]);
+    window.setTimeout(() => {
+      setToasts((list) => list.filter((toast) => toast.id !== id));
+    }, 4500);
+  }, []);
+
+  /** Single write path: ref, React state and localStorage always agree. */
+  const commit = useCallback((next: HostState) => {
+    if (next === stateRef.current) return;
+    stateRef.current = next;
+    setState(next);
+    saveHostState(next);
+  }, []);
+
+  const handleGuestRequest = useCallback(
+    (from: PresenceGuest, data: GuestToHostMessage) => {
+      if (!data || data.kind !== "REQUEST") return;
+      const now = Date.now();
+      const result = requestSong(
+        stateRef.current,
+        {
+          groupNumber: from.group,
+          clientId: from.clientId,
+          clientName: from.clientName,
+          video: (data.video ?? {}) as VideoInfo,
+          qrToken: from.token ?? "",
+        },
+        now,
+      );
+      commit(result.state);
+      let notice: HostToGuestMessage;
+      if (result.ok) {
+        const pending = result.item.status === "pending";
+        notice = {
+          kind: "NOTICE",
+          code: pending ? "REQUEST_PENDING" : "REQUEST_ACCEPTED",
+          title: result.item.songTitle,
+        };
+      } else {
+        notice = {
+          kind: "NOTICE",
+          code: "REQUEST_REJECTED",
+          reason: result.reason,
+          params: result.params,
+        };
+      }
+      relayRef.current?.send({ type: "TO_GUEST", to: from.clientId, data: notice });
+    },
+    [commit],
+  );
+
+  // ---- Relay connection (host owns the channel) -------------------------
+  useEffect(() => {
+    setStatus("connecting");
+    const relay = openRelay({
+      url: resolveRelayUrl(),
+      hello: () => ({
+        type: "HOST_HELLO",
+        channel: stateRef.current.profile.relayChannelId,
+        secret: stateRef.current.hostSecret,
+        hostName: stateRef.current.profile.hostName,
+      }),
+      onStatus: (relayStatus) => {
+        if (relayStatus === "connected") {
+          setStatus((previous) => (previous === "online" ? previous : "connecting"));
+        } else {
+          setStatus("offline");
+          setGuests([]);
+        }
+      },
+      onMessage: (raw) => {
+        const message = raw as ServerMessage;
+        switch (message.type) {
+          case "WELCOME":
+            if (message.role === "host") setStatus("online");
+            break;
+          case "PRESENCE": {
+            const list = Array.isArray(message.guests) ? message.guests : [];
+            setGuests(list);
+            commit(applyPresence(stateRef.current, list, Date.now()));
+            break;
+          }
+          case "GUEST_MSG":
+            handleGuestRequest(message.from, message.data);
+            break;
+          default:
+            break;
+        }
+      },
+    });
+    relayRef.current = relay;
+    return () => {
+      relay.close();
+      if (relayRef.current === relay) relayRef.current = null;
+    };
+  }, [relayGeneration, commit, handleGuestRequest]);
+
+  // ---- Push every change to guest devices --------------------------------
+  useEffect(() => {
+    if (status !== "online") return;
+    const snapshot = buildPublicSnapshot(state, guests, nearEndItemId);
+    const data: HostToGuestMessage = { kind: "STATE", state: snapshot };
+    relayRef.current?.send({ type: "BROADCAST", data });
+  }, [state, guests, nearEndItemId, status]);
+
+  // ---- Actions -----------------------------------------------------------
+  const renameHost = useCallback(
+    (name: string) => commit(renameHostInState(stateRef.current, name, Date.now())),
+    [commit],
+  );
+
+  const updateSettings = useCallback(
+    (patch: Partial<HostSettings>) => commit(updateSettingsInState(stateRef.current, patch, Date.now())),
+    [commit],
+  );
+
+  const approve = useCallback((id: string) => commit(approveItem(stateRef.current, id, Date.now())), [commit]);
+
+  const reject = useCallback((id: string) => commit(rejectItem(stateRef.current, id, Date.now())), [commit]);
+
+  const playNow = useCallback(
+    (id: string) => {
+      setNearEndItemId(null);
+      commit(playItem(stateRef.current, id, Date.now()));
+    },
+    [commit],
+  );
+
+  const playNext = useCallback(() => {
+    setNearEndItemId(null);
+    commit(advanceQueue(stateRef.current, "manual", Date.now()));
+  }, [commit]);
+
+  const skipCurrent = useCallback(() => {
+    setNearEndItemId(null);
+    commit(advanceQueue(stateRef.current, "skipped", Date.now()));
+  }, [commit]);
+
+  const handleVideoEnded = useCallback(() => {
+    setNearEndItemId(null);
+    commit(advanceQueue(stateRef.current, "ended", Date.now()));
+  }, [commit]);
+
+  const markNearEnd = useCallback((id: string) => {
+    setNearEndItemId((previous) => (previous === id ? previous : id));
+  }, []);
+
+  const toggleGroup = useCallback(
+    (groupNumber: number) => {
+      const group = stateRef.current.groups.find((row) => row.groupNumber === groupNumber);
+      if (!group) return;
+      commit(setGroupEnabled(stateRef.current, groupNumber, !group.isEnabled, Date.now()));
+    },
+    [commit],
+  );
+
+  const rotateQr = useCallback(
+    (groupNumber: number) => commit(rotateGroupToken(stateRef.current, groupNumber, Date.now())),
+    [commit],
+  );
+
+  const exportBackup = useCallback(() => {
+    const blob = new Blob([serializeBackup(stateRef.current)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `janpeng-karaoke-backup-${formatTimestampForFile()}.json`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, []);
+
+  const importBackup = useCallback(
+    (text: string): boolean => {
+      const parsed = parseBackup(text);
+      if (!parsed) return false;
+      setNearEndItemId(null);
+      setGuests([]);
+      commit(parsed);
+      // The imported host may have a different channel/secret, so reconnect.
+      setRelayGeneration((generation) => generation + 1);
+      return true;
+    },
+    [commit],
+  );
+
+  // ---- Derived views -----------------------------------------------------
+  const pending = useMemo(() => pendingItems(state.queue), [state.queue]);
+  const approved = useMemo(() => approvedItems(state.queue), [state.queue]);
+  const playing = useMemo(() => playingItem(state.queue), [state.queue]);
+  const history = useMemo(() => historyItems(state.queue), [state.queue]);
+  const groupCounts = useMemo(() => computeGroupCounts(state.queue), [state.queue]);
+  const qrSignature = state.groups.map((group) => `${group.groupNumber}:${group.qrToken}`).join("|");
+  const joinUrls = useMemo(() => {
+    const map: Record<number, string> = {};
+    for (const group of state.groups) {
+      map[group.groupNumber] = buildJoinUrl(state.profile.publicId, group.groupNumber, group.qrToken);
+    }
+    return map;
+    // qrSignature captures every token; publicId captures the channel.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.profile.publicId, qrSignature]);
+
+  const relayUrl = useMemo(() => resolveRelayUrl(), []);
+
+  const value = useMemo<HostContextValue>(
+    () => ({
+      state,
+      status,
+      relayUrl,
+      guests,
+      nearEndItemId,
+      pending,
+      approved,
+      playing,
+      history,
+      groupCounts,
+      joinUrls,
+      toasts,
+      pushToast,
+      dismissToast,
+      renameHost,
+      updateSettings,
+      approve,
+      reject,
+      playNow,
+      playNext,
+      skipCurrent,
+      handleVideoEnded,
+      markNearEnd,
+      toggleGroup,
+      rotateQr,
+      exportBackup,
+      importBackup,
+    }),
+    [
+      state,
+      status,
+      relayUrl,
+      guests,
+      nearEndItemId,
+      pending,
+      approved,
+      playing,
+      history,
+      groupCounts,
+      joinUrls,
+      toasts,
+      pushToast,
+      dismissToast,
+      renameHost,
+      updateSettings,
+      approve,
+      reject,
+      playNow,
+      playNext,
+      skipCurrent,
+      handleVideoEnded,
+      markNearEnd,
+      toggleGroup,
+      rotateQr,
+      exportBackup,
+      importBackup,
+    ],
+  );
+
+  return <HostContext.Provider value={value}>{children}</HostContext.Provider>;
+}
+
+export function useHost(): HostContextValue {
+  const context = useContext(HostContext);
+  if (!context) throw new Error("useHost must be used inside <HostProvider>");
+  return context;
+}

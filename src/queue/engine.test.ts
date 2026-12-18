@@ -1,0 +1,408 @@
+﻿import { describe, expect, it } from "vitest";
+import {
+  advanceQueue,
+  applyPresence,
+  approveItem,
+  approvedItems,
+  buildPublicSnapshot,
+  createInitialState,
+  historyItems,
+  normalizeSettings,
+  pendingItems,
+  playItem,
+  playNextApproved,
+  playingItem,
+  rejectItem,
+  requestSong,
+  rotateGroupToken,
+  setGroupEnabled,
+  updateSettings,
+  validateRequest,
+} from "./engine";
+import { parseBackup, parseHostState, serializeBackup } from "../db/localDb";
+import type { HostState, PresenceGuest, RequestInput, VideoInfo } from "../db/types";
+
+const NOW = Date.parse("2026-12-18T12:00:00.000Z");
+const MINUTE = 60_000;
+
+function video(overrides: Partial<VideoInfo> = {}): VideoInfo {
+  return {
+    youtubeVideoId: "dQw4w9WgXcQ",
+    songTitle: "Test Song",
+    artistName: "Test Artist",
+    thumbnailUrl: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+    durationSeconds: 213,
+    license: "youtube",
+    embeddable: true,
+    ...overrides,
+  };
+}
+
+function input(overrides: Partial<RequestInput> = {}): RequestInput {
+  return { groupNumber: 1, clientId: "guest_1", clientName: "Peng", video: video(), ...overrides };
+}
+
+function expectOk(result: ReturnType<typeof requestSong>): Extract<ReturnType<typeof requestSong>, { ok: true }> {
+  if (!result.ok) throw new Error(`expected ok, got ${result.reason}`);
+  return result;
+}
+
+function withAutoApproveOff(state: HostState): HostState {
+  return updateSettings(state, { autoApproveRequests: false }, NOW);
+}
+
+describe("createInitialState", () => {
+  it("creates 10 enabled groups, default rules and a local host profile", () => {
+    const state = createInitialState(NOW);
+    expect(state.version).toBe(1);
+    expect(state.groups).toHaveLength(10);
+    expect(state.groups.map((g) => g.groupNumber)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(state.groups.every((g) => g.isEnabled && !g.isActive)).toBe(true);
+    expect(new Set(state.groups.map((g) => g.qrToken)).size).toBe(10);
+    expect(state.profile.publicId).toMatch(/^jp_[A-Za-z0-9]{10}$/);
+    expect(state.profile.relayChannelId).toBe(state.profile.publicId);
+    expect(state.profile.settings).toEqual({
+      dedupeMinutes: 60,
+      maxDurationMinutes: 0,
+      maxQueuePerGroup: 0,
+      notifyBeforeEndSec: 30,
+      autoApproveRequests: true,
+      allowCopyrightedVideos: true,
+    });
+    expect(state.queue).toEqual([]);
+    expect(state.hostSecret.length).toBe(32);
+    expect(state.logs[0].logType).toBe("host_created");
+  });
+});
+
+describe("normalizeSettings", () => {
+  it("clamps numbers and keeps booleans typed", () => {
+    const settings = normalizeSettings({ dedupeMinutes: -5, maxDurationMinutes: 999, maxQueuePerGroup: 3.9, notifyBeforeEndSec: 999, autoApproveRequests: false });
+    expect(settings).toMatchObject({
+      dedupeMinutes: 0,
+      maxDurationMinutes: 180,
+      maxQueuePerGroup: 3,
+      notifyBeforeEndSec: 300,
+      autoApproveRequests: false,
+    });
+  });
+});
+
+describe("requestSong", () => {
+  it("auto-approves by default and records the request in the log", () => {
+    const state = createInitialState(NOW);
+    const result = expectOk(requestSong(state, input(), NOW));
+    expect(result.item.status).toBe("approved");
+    expect(result.item.promotedAt).toBeTruthy();
+    expect(result.state.queue).toHaveLength(1);
+    expect(result.state.logs.at(-1)?.logType).toBe("request_received");
+  });
+
+  it("goes to pending when auto-approval is off", () => {
+    const state = withAutoApproveOff(createInitialState(NOW));
+    const result = expectOk(requestSong(state, input(), NOW));
+    expect(result.item.status).toBe("pending");
+    expect(result.item.promotedAt).toBeNull();
+    expect(pendingItems(result.state.queue)).toHaveLength(1);
+  });
+
+  it("blocks the same active video in the same group but allows another group", () => {
+    const first = expectOk(requestSong(createInitialState(NOW), input(), NOW));
+    const again = requestSong(first.state, input({ clientId: "guest_2" }), NOW + MINUTE);
+    expect(again.ok).toBe(false);
+    if (!again.ok) {
+      expect(again.reason).toBe("DUPLICATE");
+      expect(again.state.queue).toHaveLength(1);
+    }
+    const otherTable = requestSong(first.state, input({ groupNumber: 2, clientId: "guest_2" }), NOW + MINUTE);
+    expect(otherTable.ok).toBe(true);
+  });
+
+  it("blocks duplicates during dedupe minutes after finishing, then allows them", () => {
+    const started = expectOk(requestSong(createInitialState(NOW), input(), NOW));
+    const playing = playItem(started.state, started.item.id, NOW + MINUTE);
+    const done = advanceQueue(playing, "ended", NOW + 4 * MINUTE);
+    expect(playingItem(done.queue)).toBeNull();
+
+    const tooSoon = requestSong(done, input(), NOW + 10 * MINUTE);
+    expect(tooSoon.ok).toBe(false);
+    if (!tooSoon.ok) expect(tooSoon.reason).toBe("DUPLICATE");
+
+    const later = requestSong(done, input(), NOW + 65 * MINUTE);
+    expect(later.ok).toBe(true);
+  });
+
+  it("allows immediate re-request after finishing when dedupe is 0", () => {
+    let state = updateSettings(createInitialState(NOW), { dedupeMinutes: 0 }, NOW);
+    const first = expectOk(requestSong(state, input(), NOW));
+    state = advanceQueue(playItem(first.state, first.item.id, NOW + 1000), "ended", NOW + 200_000);
+    expect(requestSong(state, input(), NOW + 205_000).ok).toBe(true);
+  });
+
+  it("does not treat a rejected request as a duplicate", () => {
+    let state = createInitialState(NOW);
+    const first = expectOk(requestSong(state, input(), NOW));
+    state = rejectItem(first.state, first.item.id, NOW + 1000);
+    expect(requestSong(state, input(), NOW + 2000).ok).toBe(true);
+  });
+
+  it("enforces max queue per group and counts pending, approved and playing songs", () => {
+    const state = updateSettings(createInitialState(NOW), { maxQueuePerGroup: 2 }, NOW);
+    const one = expectOk(requestSong(state, input({ video: video({ youtubeVideoId: "aaaaaaaaaaa" }) }), NOW));
+    const two = expectOk(
+      requestSong(one.state, input({ video: video({ youtubeVideoId: "bbbbbbbbbbb" }) }), NOW + 1000),
+    );
+    const three = requestSong(two.state, input({ video: video({ youtubeVideoId: "ccccccccccc" }) }), NOW + 2000);
+    expect(three.ok).toBe(false);
+    if (!three.ok) {
+      expect(three.reason).toBe("QUEUE_FULL");
+      expect(three.params).toEqual({ max: 2 });
+    }
+    // Another table still has room.
+    expect(
+      requestSong(two.state, input({ groupNumber: 3, video: video({ youtubeVideoId: "ccccccccccc" }) }), NOW).ok,
+    ).toBe(true);
+  });
+
+  it("enforces max clip length, while unknown duration (0) passes", () => {
+    const state = updateSettings(createInitialState(NOW), { maxDurationMinutes: 5 }, NOW);
+    const tooLong = requestSong(state, input({ video: video({ youtubeVideoId: "aaaaaaaaaaa", durationSeconds: 301 }) }), NOW);
+    expect(tooLong.ok).toBe(false);
+    if (!tooLong.ok) {
+      expect(tooLong.reason).toBe("DURATION_TOO_LONG");
+      expect(tooLong.params).toEqual({ minutes: 5, seconds: 301 });
+    }
+    expect(
+      requestSong(state, input({ video: video({ youtubeVideoId: "bbbbbbbbbbb", durationSeconds: 300 }) }), NOW).ok,
+    ).toBe(true);
+    expect(
+      requestSong(state, input({ video: video({ youtubeVideoId: "ccccccccccc", durationSeconds: 0 }) }), NOW).ok,
+    ).toBe(true);
+  });
+
+  it("can restrict requests to Creative Commons clips", () => {
+    const state = updateSettings(createInitialState(NOW), { allowCopyrightedVideos: false }, NOW);
+    const blocked = requestSong(state, input(), NOW);
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) expect(blocked.reason).toBe("COPYRIGHT_BLOCKED");
+    const cc = requestSong(
+      state,
+      input({ video: video({ youtubeVideoId: "aqz-KE-bpKQ", license: "creativeCommon" }) }),
+      NOW,
+    );
+    expect(cc.ok).toBe(true);
+  });
+
+  it("checks the QR token only when one is provided", () => {
+    const state = createInitialState(NOW);
+    const goodToken = state.groups[0].qrToken;
+    const withToken = expectOk(requestSong(state, { ...input(), qrToken: goodToken }, NOW));
+    expect(withToken.item.status).toBe("approved");
+
+    const wrongToken = requestSong(state, { ...input({ clientId: "guest_2" }), qrToken: "stale_token" }, NOW);
+    expect(wrongToken.ok).toBe(false);
+    if (!wrongToken.ok) expect(wrongToken.reason).toBe("INVALID_QR");
+
+    const rotated = rotateGroupToken(state, 1, NOW);
+    const staleAfterRotate = requestSong(rotated, { ...input(), qrToken: goodToken }, NOW);
+    expect(staleAfterRotate.ok).toBe(false);
+    if (!staleAfterRotate.ok) expect(staleAfterRotate.reason).toBe("INVALID_QR");
+  });
+
+  it("rejects requests for disabled groups and non-embeddable clips, and validates ids", () => {
+    const disabled = setGroupEnabled(createInitialState(NOW), 2, false, NOW);
+    const groupResult = requestSong(disabled, input({ groupNumber: 2 }), NOW);
+    expect(groupResult.ok).toBe(false);
+    if (!groupResult.ok) expect(groupResult.reason).toBe("GROUP_DISABLED");
+
+    const base = createInitialState(NOW);
+    expect(validateRequest(base, input({ groupNumber: 99 }), NOW)).toMatchObject({ ok: false, reason: "GROUP_NOT_FOUND" });
+    expect(
+      validateRequest(base, input({ video: video({ youtubeVideoId: "short", embeddable: false }) }), NOW),
+    ).toMatchObject({ ok: false, reason: "BAD_VIDEO" });
+    expect(validateRequest(base, input({ video: video({ embeddable: false }) }), NOW)).toMatchObject({
+      ok: false,
+      reason: "NOT_EMBEDDABLE",
+    });
+  });
+
+  it("cleans untrusted fields and falls back to a generated thumbnail", () => {
+    const result = expectOk(
+      requestSong(
+        createInitialState(NOW),
+        input({
+          clientName: "   ",
+          video: video({ thumbnailUrl: "javascript:alert(1)", songTitle: `  Song ${"x".repeat(300)}  ` }),
+        }),
+        NOW,
+      ),
+    );
+    expect(result.item.clientName).toBe("Guest");
+    expect(result.item.thumbnailUrl).toBe("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg");
+    expect(result.item.songTitle.length).toBeLessThanOrEqual(140);
+  });
+});
+
+describe("approval and playback", () => {
+  it("approves pending songs and records promotedAt", () => {
+    const state = withAutoApproveOff(createInitialState(NOW));
+    const result = expectOk(requestSong(state, input(), NOW));
+    const approved = approveItem(result.state, result.item.id, NOW + 5000);
+    expect(approved.queue[0].status).toBe("approved");
+    expect(approved.queue[0].promotedAt).toBe(new Date(NOW + 5000).toISOString());
+  });
+
+  it("plays approved songs, completes the old one and auto-advances in promotion order", () => {
+    let state = createInitialState(NOW);
+    const a = expectOk(requestSong(state, input({ video: video({ youtubeVideoId: "aaaaaaaaaaa", songTitle: "A" }) }), NOW));
+    const b = expectOk(requestSong(a.state, input({ video: video({ youtubeVideoId: "bbbbbbbbbbb", songTitle: "B" }) }), NOW + 1000));
+    state = b.state;
+
+    const startedA = playItem(state, a.item.id, NOW + 2000);
+    expect(playingItem(startedA.queue)?.songTitle).toBe("A");
+    expect(approvedItems(startedA.queue).map((item) => item.songTitle)).toEqual(["B"]);
+
+    // Play B "now" while A is still playing: A completes, B starts.
+    const startedB = playItem(startedA, b.item.id, NOW + 3000);
+    expect(playingItem(startedB.queue)?.songTitle).toBe("B");
+    expect(historyItems(startedB.queue).map((item) => item.songTitle)).toEqual(["A"]);
+    expect(startedB.queue.find((item) => item.id === a.item.id)?.finishedAt).toBe(
+      new Date(NOW + 3000).toISOString(),
+    );
+
+    const noneLeft = advanceQueue(startedB, "ended", NOW + 4000);
+    expect(playingItem(noneLeft.queue)).toBeNull();
+    expect(historyItems(noneLeft.queue).map((item) => item.songTitle).sort()).toEqual(["A", "B"]);
+  });
+
+  it("advanceQueue picks the next approved song automatically", () => {
+    let state = createInitialState(NOW);
+    const a = expectOk(requestSong(state, input({ video: video({ youtubeVideoId: "aaaaaaaaaaa", songTitle: "A" }) }), NOW));
+    const b = expectOk(
+      requestSong(a.state, input({ video: video({ youtubeVideoId: "bbbbbbbbbbb", songTitle: "B" }) }), NOW + 1000),
+    );
+    state = playItem(b.state, a.item.id, NOW + 2000);
+    const next = advanceQueue(state, "ended", NOW + 200_000);
+    expect(playingItem(next.queue)?.songTitle).toBe("B");
+    expect(next.logs.at(-2)?.logType).toBe("song_completed");
+    expect(next.logs.at(-1)?.logType).toBe("song_played");
+  });
+
+  it("playNextApproved does nothing while a song is playing or queue is empty", () => {
+    let state = createInitialState(NOW);
+    expect(playNextApproved(state, NOW)).toBe(state);
+    const a = expectOk(requestSong(state, input({ video: video({ youtubeVideoId: "aaaaaaaaaaa" }) }), NOW));
+    const b = expectOk(requestSong(a.state, input({ video: video({ youtubeVideoId: "bbbbbbbbbbb" }) }), NOW + 1000));
+    state = playItem(b.state, a.item.id, NOW + 2000);
+    expect(playNextApproved(state, NOW + 3000)).toBe(state);
+  });
+
+  it("supports skipping the current song and starting next", () => {
+    let state = createInitialState(NOW);
+    const a = expectOk(requestSong(state, input({ video: video({ youtubeVideoId: "aaaaaaaaaaa", songTitle: "A" }) }), NOW));
+    const b = expectOk(
+      requestSong(a.state, input({ video: video({ youtubeVideoId: "bbbbbbbbbbb", songTitle: "B" }) }), NOW + 1000),
+    );
+    state = playItem(b.state, a.item.id, NOW + 2000);
+    const skipped = advanceQueue(state, "skipped", NOW + 5000);
+    expect(playingItem(skipped.queue)?.songTitle).toBe("B");
+    expect(skipped.logs.some((entry) => entry.logType === "song_skipped")).toBe(true);
+  });
+
+  it("can start next from idle, and approves playItem from pending", () => {
+    const off = withAutoApproveOff(createInitialState(NOW));
+    const req = expectOk(requestSong(off, input(), NOW));
+    expect(pendingItems(req.state.queue)).toHaveLength(1);
+    const fromPending = playItem(req.state, req.item.id, NOW + 1000);
+    expect(playingItem(fromPending.queue)?.id).toBe(req.item.id);
+    expect(fromPending.queue[0].status).toBe("playing");
+  });
+});
+
+describe("settings, groups and presence", () => {
+  it("updates settings and renames the host with logs", () => {
+    const state = updateSettings(createInitialState(NOW), { maxDurationMinutes: 10, autoApproveRequests: false }, NOW);
+    expect(state.profile.settings.maxDurationMinutes).toBe(10);
+    expect(state.profile.settings.autoApproveRequests).toBe(false);
+    expect(state.logs.at(-1)?.logType).toBe("settings_updated");
+  });
+
+  it("rotates a QR token", () => {
+    const state = createInitialState(NOW);
+    const rotated = rotateGroupToken(state, 4, NOW);
+    expect(rotated.groups[3].qrToken).not.toBe(state.groups[3].qrToken);
+    expect(rotated.groups[2].qrToken).toBe(state.groups[2].qrToken);
+  });
+
+  it("mirrors relay presence into groups and keeps lastConnectedAt", () => {
+    const state = createInitialState(NOW);
+    const guests: PresenceGuest[] = [
+      { clientId: "guest_a", group: 2, clientName: "Fah", connectedAt: NOW },
+      { clientId: "guest_b", group: 2, clientName: "Peng", connectedAt: NOW + 500 },
+      { clientId: "guest_c", group: 5, clientName: "May", connectedAt: NOW + 900 },
+    ];
+    const online = applyPresence(state, guests, NOW + 1000);
+    expect(online.groups[1]).toMatchObject({
+      isActive: true,
+      currentClientId: "guest_b",
+      currentClientName: "Peng",
+      lastConnectedAt: new Date(NOW + 1000).toISOString(),
+    });
+    expect(online.groups[4]).toMatchObject({ isActive: true, currentClientName: "May" });
+    expect(online.groups[0].isActive).toBe(false);
+
+    const offline = applyPresence(online, [], NOW + 5000);
+    expect(offline.groups.every((g) => !g.isActive)).toBe(true);
+    expect(offline.groups[1].lastConnectedAt).toBe(new Date(NOW + 1000).toISOString());
+    expect(offline.groups[1].currentClientId).toBeNull();
+  });
+
+  it("builds a guest-safe snapshot with active songs only", () => {
+    let state = createInitialState(NOW);
+    const a = expectOk(requestSong(state, input({ video: video({ youtubeVideoId: "aaaaaaaaaaa", songTitle: "A" }) }), NOW));
+    const b = expectOk(
+      requestSong(a.state, input({ groupNumber: 3, video: video({ youtubeVideoId: "bbbbbbbbbbb", songTitle: "B" }) }), NOW + 1000),
+    );
+    state = playItem(b.state, a.item.id, NOW + 2000);
+    state = advanceQueue(state, "ended", NOW + 3000);
+    const snapshot = buildPublicSnapshot(
+      state,
+      [{ clientId: "guest_a", group: 2, clientName: "Fah", connectedAt: NOW }],
+      null,
+    );
+    expect(snapshot.queue.map((item) => item.songTitle)).toEqual(["B"]);
+    expect(snapshot.queue[0]).not.toHaveProperty("finishedAt");
+    expect(snapshot.groups.find((g) => g.groupNumber === 2)).toMatchObject({ online: 1, isEnabled: true });
+    expect(snapshot.nearEndItemId).toBeNull();
+    expect(snapshot.hostName).toBe("JanpengKaraoke");
+    expect(JSON.stringify(snapshot)).not.toContain("hostSecret");
+  });
+});
+
+describe("localStorage snapshot parsing", () => {
+  it("round-trips an exported backup", () => {
+    const state = expectOk(requestSong(createInitialState(NOW), input(), NOW)).state;
+    const restored = parseBackup(serializeBackup(state));
+    expect(restored).toEqual(state);
+  });
+
+  it("rejects payloads that are not host backups", () => {
+    expect(parseHostState(null)).toBeNull();
+    expect(parseHostState({ version: 2 })).toBeNull();
+    expect(parseHostState({ version: 1, profile: {}, hostSecret: "x", groups: [] })).toBeNull();
+    expect(parseBackup("not json")).toBeNull();
+  });
+
+  it("repairs missing groups and drops broken queue rows", () => {
+    const state = createInitialState(NOW);
+    const broken = {
+      ...state,
+      groups: state.groups.filter((g) => g.groupNumber <= 3),
+      queue: [{ id: "bad" }, ...state.queue],
+    };
+    const repaired = parseHostState(broken);
+    expect(repaired?.groups).toHaveLength(10);
+    expect(repaired?.groups[9].groupNumber).toBe(10);
+    expect(repaired?.queue).toEqual([]);
+  });
+});

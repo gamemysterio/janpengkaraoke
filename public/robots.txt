@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /$
+Allow: /join
+Disallow: /queue
+Disallow: /groups
+Disallow: /settings
+Disallow: /api/

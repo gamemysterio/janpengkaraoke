@@ -1,0 +1,271 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { WebSocket } from "ws";
+import { createAppServer } from "../server/app.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const MISSING_DIST = path.join(__dirname, "no-such-dist");
+
+async function startServer(t) {
+  const { server, relay } = createAppServer({ staticDir: MISSING_DIST, allowedOrigins: [] });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+  const sockets = [];
+  const wsUrl = `ws://127.0.0.1:${port}/ws`;
+  t.after(async () => {
+    for (const ws of sockets) {
+      try {
+        ws.terminate();
+      } catch {
+        /* ignore */
+      }
+    }
+    relay.close();
+    await new Promise((resolve) => server.close(resolve));
+  });
+  return {
+    relay,
+    base: `http://127.0.0.1:${port}`,
+    wsUrl,
+    connectClient() {
+      const client = connect(wsUrl);
+      sockets.push(client.ws);
+      return client;
+    },
+  };
+}
+
+function connect(url) {
+  const ws = new WebSocket(url);
+  const inbox = [];
+  const waiters = [];
+  ws.on("message", (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
+    const index = waiters.findIndex((waiter) => waiter.predicate(msg));
+    if (index >= 0) {
+      const [waiter] = waiters.splice(index, 1);
+      clearTimeout(waiter.timer);
+      waiter.resolve(msg);
+    } else {
+      inbox.push(msg);
+    }
+  });
+  const next = (predicate, timeoutMs = 2000) =>
+    new Promise((resolve, reject) => {
+      const index = inbox.findIndex(predicate);
+      if (index >= 0) {
+        resolve(inbox.splice(index, 1)[0]);
+        return;
+      }
+      const timer = setTimeout(() => {
+        const waiterIndex = waiters.findIndex((waiter) => waiter.timer === timer);
+        if (waiterIndex >= 0) waiters.splice(waiterIndex, 1);
+        reject(new Error(`Timed out waiting for frame. Inbox: ${JSON.stringify(inbox)}`));
+      }, timeoutMs);
+      waiters.push({ predicate, resolve, timer });
+    });
+  const open = new Promise((resolve, reject) => {
+    ws.once("open", () => resolve());
+    ws.once("error", reject);
+  });
+  const closed = new Promise((resolve) => ws.once("close", (code) => resolve(code)));
+  return {
+    ws,
+    open,
+    closed,
+    next,
+    send: (obj) => ws.send(JSON.stringify(obj)),
+  };
+}
+
+test("relay: host and guest handshake, request forwarding and broadcasts", async (t) => {
+  const env = await startServer(t);
+  const host = env.connectClient();
+  await host.open;
+  host.send({ type: "HOST_HELLO", channel: "chan_flow_1", secret: "secret_12345678", hostName: "Peng Stage" });
+  assert.deepEqual(await host.next((m) => m.type === "WELCOME"), {
+    type: "WELCOME",
+    role: "host",
+    channel: "chan_flow_1",
+  });
+  assert.deepEqual(await host.next((m) => m.type === "PRESENCE"), { type: "PRESENCE", guests: [] });
+
+  const guest = env.connectClient();
+  await guest.open;
+  guest.send({
+    type: "GUEST_HELLO",
+    channel: "chan_flow_1",
+    group: 2,
+    clientId: "guest_aaaa",
+    clientName: "Fah",
+    token: "qr_token_fah",
+  });
+  assert.deepEqual(await guest.next((m) => m.type === "WELCOME"), {
+    type: "WELCOME",
+    role: "guest",
+    channel: "chan_flow_1",
+  });
+  const hostStatus = await guest.next((m) => m.type === "HOST_STATUS");
+  assert.equal(hostStatus.online, true);
+  assert.equal(hostStatus.hostName, "Peng Stage");
+
+  const presence = await host.next((m) => m.type === "PRESENCE");
+  assert.equal(presence.guests.length, 1);
+  assert.equal(presence.guests[0].clientId, "guest_aaaa");
+  assert.equal(presence.guests[0].group, 2);
+  assert.equal(presence.guests[0].clientName, "Fah");
+  assert.equal(presence.guests[0].token, "qr_token_fah");
+  assert.equal(typeof presence.guests[0].connectedAt, "number");
+
+  guest.send({
+    type: "TO_HOST",
+    data: { kind: "REQUEST", video: { youtubeVideoId: "dQw4w9WgXcQ", songTitle: "Song", durationSeconds: 213 } },
+  });
+  const forwarded = await host.next((m) => m.type === "GUEST_MSG");
+  assert.equal(forwarded.from.clientId, "guest_aaaa");
+  assert.equal(forwarded.from.group, 2);
+  assert.equal(forwarded.from.token, "qr_token_fah");
+  assert.equal(forwarded.data.kind, "REQUEST");
+  assert.equal(forwarded.data.video.youtubeVideoId, "dQw4w9WgXcQ");
+
+  host.send({ type: "TO_GUEST", to: "guest_aaaa", data: { kind: "NOTICE", code: "REQUEST_ACCEPTED", title: "Song" } });
+  const notice = await guest.next((m) => m.type === "FROM_HOST");
+  assert.equal(notice.data.code, "REQUEST_ACCEPTED");
+
+  const stateFrame = { kind: "STATE", state: { hostName: "Peng Stage", queue: [], groups: [] } };
+  host.send({ type: "BROADCAST", data: stateFrame });
+  const broadcast = await guest.next((m) => m.type === "FROM_HOST");
+  assert.equal(broadcast.data.kind, "STATE");
+  assert.equal(broadcast.data.state.hostName, "Peng Stage");
+
+  guest.ws.close();
+  const afterLeave = await host.next((m) => m.type === "PRESENCE");
+  assert.equal(afterLeave.guests.length, 0);
+});
+
+test("relay: a channel belongs to one host secret and the newest host connection", async (t) => {
+  const env = await startServer(t);
+  const hostA = env.connectClient();
+  await hostA.open;
+  hostA.send({ type: "HOST_HELLO", channel: "chan_owned", secret: "secret_aaaaaaaa" });
+  await hostA.next((m) => m.type === "WELCOME");
+  await hostA.next((m) => m.type === "PRESENCE");
+
+  const intruder = env.connectClient();
+  await intruder.open;
+  intruder.send({ type: "HOST_HELLO", channel: "chan_owned", secret: "secret_wrong_000" });
+  const error = await intruder.next((m) => m.type === "ERROR");
+  assert.equal(error.code, "CHANNEL_TAKEN");
+  assert.equal(await intruder.closed, 4003);
+
+  const guest = env.connectClient();
+  await guest.open;
+  guest.send({ type: "GUEST_HELLO", channel: "chan_owned", group: 1, clientId: "guest_bbbb", clientName: "May" });
+  await guest.next((m) => m.type === "WELCOME");
+  await guest.next((m) => m.type === "HOST_STATUS");
+
+  const hostB = env.connectClient();
+  await hostB.open;
+  hostB.send({ type: "HOST_HELLO", channel: "chan_owned", secret: "secret_aaaaaaaa" });
+  await hostB.next((m) => m.type === "WELCOME");
+  const presence = await hostB.next((m) => m.type === "PRESENCE");
+  assert.equal(presence.guests.length, 1);
+  assert.equal(presence.guests[0].group, 1);
+
+  assert.equal(await hostA.closed, 4001);
+});
+
+test("relay: host offline status, error when sending without host, reconnect restores online", async (t) => {
+  const env = await startServer(t);
+  const guest = env.connectClient();
+  await guest.open;
+  guest.send({ type: "GUEST_HELLO", channel: "chan_offline", group: 3, clientId: "guest_cccc", clientName: "Toey" });
+  await guest.next((m) => m.type === "WELCOME");
+  const offline = await guest.next((m) => m.type === "HOST_STATUS");
+  assert.equal(offline.online, false);
+
+  guest.send({ type: "TO_HOST", data: { kind: "REQUEST", video: {} } });
+  const error = await guest.next((m) => m.type === "ERROR");
+  assert.equal(error.code, "HOST_OFFLINE");
+
+  const host = env.connectClient();
+  await host.open;
+  host.send({ type: "HOST_HELLO", channel: "chan_offline", secret: "secret_offline_1" });
+  await host.next((m) => m.type === "WELCOME");
+  const online = await guest.next((m) => m.type === "HOST_STATUS");
+  assert.equal(online.online, true);
+
+  host.ws.close();
+  const wentOffline = await guest.next((m) => m.type === "HOST_STATUS");
+  assert.equal(wentOffline.online, false);
+
+  const hostAgain = env.connectClient();
+  await hostAgain.open;
+  hostAgain.send({ type: "HOST_HELLO", channel: "chan_offline", secret: "secret_offline_1" });
+  await hostAgain.next((m) => m.type === "WELCOME");
+  const backOnline = await guest.next((m) => m.type === "HOST_STATUS");
+  assert.equal(backOnline.online, true);
+  const initialPresence = await hostAgain.next((m) => m.type === "PRESENCE");
+  assert.equal(initialPresence.guests.length, 1);
+
+  guest.ws.close();
+  const presenceAfter = await hostAgain.next((m) => m.type === "PRESENCE");
+  assert.equal(presenceAfter.guests.length, 0);
+});
+
+test("relay: rejects malformed hellos, unknown frames and wrong path", async (t) => {
+  const env = await startServer(t);
+
+  const bad = env.connectClient();
+  await bad.open;
+  bad.send({ type: "TO_HOST", data: {} });
+  const helloRequired = await bad.next((m) => m.type === "ERROR");
+  assert.equal(helloRequired.code, "HELLO_REQUIRED");
+
+  bad.send({ type: "GUEST_HELLO", channel: "chan_bad", group: 0, clientId: "guest_zzzz", clientName: "Zero" });
+  const error = await bad.next((m) => m.type === "ERROR");
+  assert.equal(error.code, "BAD_HELLO");
+  assert.equal(await bad.closed, 4000);
+
+  const wrongPath = new WebSocket(env.wsUrl.replace("/ws", "/nope"));
+  const outcome = await new Promise((resolve) => {
+    wrongPath.once("open", () => resolve("open"));
+    wrongPath.once("error", () => resolve("error"));
+  });
+  assert.equal(outcome, "error");
+  wrongPath.terminate();
+
+  // Once a socket is a guest it cannot send host-only frames (ignored, no error crash).
+  const guest = env.connectClient();
+  await guest.open;
+  guest.send({ type: "GUEST_HELLO", channel: "chan_bad2", group: 1, clientId: "guest_zzzy", clientName: "Mute" });
+  await guest.next((m) => m.type === "WELCOME");
+  await guest.next((m) => m.type === "HOST_STATUS");
+  guest.send({ type: "BROADCAST", data: { kind: "NOTICE", code: "REQUEST_ACCEPTED" } });
+  guest.send({ type: "HOST_HELLO", channel: "chan_bad2", secret: "secret_bad_guest" });
+  const unexpected = await guest.next((m) => m.type === "WELCOME" || m.type === "FROM_HOST", 400).catch(() => null);
+  assert.equal(unexpected, null);
+});
+
+test("http: health, metadata validation and JSON 404 for unknown api routes", async (t) => {
+  const env = await startServer(t);
+
+  const health = await fetch(`${env.base}/api/health`).then((response) => response.json());
+  assert.equal(health.ok, true);
+  assert.equal(health.service, "janpengkaraoke");
+
+  const invalid = await fetch(`${env.base}/api/yt-video-status?video_id=nope`);
+  assert.equal(invalid.status, 400);
+  assert.deepEqual(await invalid.json(), { ok: false, error: "VIDEO_ID_INVALID" });
+
+  const missingApi = await fetch(`${env.base}/api/does-not-exist`);
+  assert.equal(missingApi.status, 404);
+  assert.deepEqual(await missingApi.json(), { ok: false, error: "NOT_FOUND" });
+});

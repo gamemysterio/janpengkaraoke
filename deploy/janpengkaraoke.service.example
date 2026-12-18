@@ -1,0 +1,49 @@
+# systemd unit for the JanpengKaraoke relay + static server.
+#
+#   sudo useradd --system --home /opt/janpengkaraoke --shell /usr/sbin/nologin janpeng
+#   sudo cp deploy/janpengkaraoke.service.example /etc/systemd/system/janpengkaraoke.service
+#   sudo systemctl daemon-reload && sudo systemctl enable --now janpengkaraoke
+#
+# Assumes the project lives in /opt/janpengkaraoke with dist/ already built
+# and production dependencies installed (`npm ci --omit=dev`, which pulls in
+# express and ws). Node 22.12+ must be at /usr/bin/node (adjust ExecStart if
+# `command -v node` prints another path).
+
+[Unit]
+Description=JanpengKaraoke relay and web server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=janpeng
+Group=janpeng
+WorkingDirectory=/opt/janpengkaraoke
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=8787
+# Optional: ALLOWED_ORIGINS=https://karaoke.45-136-236-132.sslip.io and any
+# other overrides can go in .env. Values there win over Environment= above.
+EnvironmentFile=-/opt/janpengkaraoke/.env
+ExecStart=/usr/bin/node server/index.mjs
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+KillSignal=SIGTERM
+
+# Hardening: the relay keeps channel routing in memory only, so the service
+# needs no write access beyond /tmp and no home directory.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+# Node may need to read /etc/resolv.conf etc.; ProtectSystem=full leaves /etc
+# readable-only, which is all it needs.
+
+[Install]
+WantedBy=multi-user.target

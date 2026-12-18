@@ -1,0 +1,201 @@
+# JanpengKaraoke - nginx site config for direct-IP + sslip.io + Let's Encrypt.
+#
+#   /etc/nginx/sites-available/janpengkaraoke  (copy of this file, hostname replaced)
+#   /etc/nginx/sites-enabled/janpengkaraoke    -> symlink to the above
+#
+# Replace every occurrence of karaoke.45-136-236-132.sslip.io with your own
+# sslip.io hostname: dashes stand for the dots of the server's public IPv4,
+# e.g. 203-0-113-7.sslip.io -> 203.0.113.7 (the dotted form
+# 203.0.113.7.sslip.io works too). No DNS account or API token is needed.
+#
+# Requirements: nginx >= 1.25.1 for `http2 on;` (on older nginx delete that
+# line and use `listen 443 ssl http2;` / `listen [::]:443 ssl http2;`).
+# Node (server/index.mjs) must be running on 127.0.0.1:8787, e.g. via
+# deploy/janpengkaraoke.service.example.
+#
+# This file lives inside the http {} context, so `upstream` and
+# `limit_req_zone` at the top are valid here.
+#
+# This is a configuration of record: review and enable it on your server.
+# HSTS is sent here only; do not submit the domain to the HSTS preload list
+# until you are sure every subdomain you own is HTTPS-only.
+
+limit_req_zone $binary_remote_addr zone=janpeng_api:10m rate=15r/s;
+limit_req_zone $binary_remote_addr zone=janpeng_meta:10m rate=2r/s;
+
+upstream janpeng_node {
+    server 127.0.0.1:8787;
+    keepalive 16;
+}
+
+# ---------------------------------------------------------------------------
+# HTTP :80 - ACME challenge + permanent redirect to HTTPS
+# ---------------------------------------------------------------------------
+server {
+    listen 80;
+    listen [::]:80;
+    server_name karaoke.45-136-236-132.sslip.io;
+
+    server_tokens off;
+
+    # certbot --webroot writes here; keep this reachable over plain HTTP.
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+        default_type "text/plain";
+        try_files $uri =404;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+# ---------------------------------------------------------------------------
+# HTTPS :443 - PWA + API + WebSocket relay
+# ---------------------------------------------------------------------------
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name karaoke.45-136-236-132.sslip.io;
+
+    server_tokens off;
+
+    # Issued by certbot (see README). Files live under /etc/letsencrypt/live/<host>/.
+    ssl_certificate     /etc/letsencrypt/live/karaoke.45-136-236-132.sslip.io/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/karaoke.45-136-236-132.sslip.io/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:JanpengTLS:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+
+    # Built PWA (npm run build). World-readable so worker_processes can read it.
+    root /var/www/janpengkaraoke/dist;
+    index index.html;
+
+    # ---- Security headers (applied to every response, including proxied) ----
+    # HSTS: 1 year. Start with a shorter max-age while testing if you prefer.
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
+    # CSP: only self-hosted assets, YouTube's official IFrame player, YouTube
+    # thumbnails and our own WebSocket relay. 'unsafe-inline' styles are needed
+    # for React inline styles; no inline or third-party scripts besides YouTube's
+    # player API. Adjust img-src/connect-src if you add CDNs or analytics.
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://i.ytimg.com https://img.youtube.com https://*.ytimg.com; font-src 'self'; connect-src 'self' wss://$host; frame-src https://www.youtube.com https://www.youtube-nocookie.com; media-src 'self' blob: https://www.youtube.com; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'" always;
+
+    # Do NOT put add_header inside the locations below: nginx drops every
+    # inherited add_header for a location that declares its own. Use `expires`
+    # for caching so the security headers above stay on every response.
+
+    # ---- Let's Encrypt renewals ----
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+        default_type "text/plain";
+        try_files $uri =404;
+    }
+
+    # ---- API (health + YouTube metadata lookup) ----
+    location /api/ {
+        limit_req zone=janpeng_api burst=30 nodelay;
+
+        proxy_pass http://janpeng_node;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 30s;
+        proxy_hide_header X-Powered-By;
+    }
+
+    # Metadata lookups hit YouTube from the server; keep them tighter.
+    location = /api/yt-video-status {
+        limit_req zone=janpeng_meta burst=10 nodelay;
+
+        proxy_pass http://janpeng_node;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 30s;
+        proxy_hide_header X-Powered-By;
+    }
+
+    # ---- WebSocket relay: Upgrade + long-lived connections ----
+    location = /ws {
+        proxy_pass http://janpeng_node;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    # ---- Static assets ----
+    # Vite emits content-hashed files under /assets.
+    location ^~ /assets/ {
+        expires 1y;
+        access_log off;
+        try_files $uri =404;
+    }
+
+    # App shell, service worker and manifest must revalidate so updates land.
+    location = /index.html {
+        expires -1;
+    }
+    location = /sw.js {
+        expires -1;
+    }
+    location = /manifest.webmanifest {
+        expires -1;
+    }
+    location = /registerSW.js {
+        expires -1;
+    }
+
+    # Icons / robots / favicon.
+    location ~* \.(?:png|svg|ico|webp|woff2?)$ {
+        expires 30d;
+        access_log off;
+        try_files $uri =404;
+    }
+
+    # SPA fallback: /join, /queue, /groups, /settings and unknown paths all
+    # serve index.html; React Router decides what to render. (Unknown /api/
+    # paths are answered with JSON 404 by the Node app via the /api/ location.)
+    location / {
+        expires -1;
+        try_files $uri $uri/ /index.html;
+    }
+
+    # Do not serve dotfiles or source maps if one ever ends up in dist/.
+    location ~ /\.(?!well-known) {
+        deny all;
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Alternative: let Node serve dist/ as well (no `root` needed).
+# Replace `root`/`index` above and the static locations with a single:
+#
+#   location / {
+#       proxy_pass http://janpeng_node;
+#       proxy_http_version 1.1;
+#       proxy_set_header Host $host;
+#       proxy_set_header X-Real-IP $remote_addr;
+#       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+#       proxy_set_header X-Forwarded-Proto $scheme;
+#   }
+#
+# Keep the /ws location above (Upgrade headers) and the ACME location.
+# ---------------------------------------------------------------------------

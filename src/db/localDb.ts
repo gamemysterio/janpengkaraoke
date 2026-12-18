@@ -1,0 +1,248 @@
+import { GROUP_COUNT } from "./schema";
+import { createInitialState, DEFAULT_SETTINGS, normalizeSettings, VIDEO_ID_PATTERN } from "../queue/engine";
+import type {
+  HostGroupRow,
+  HostSettings,
+  HostState,
+  Language,
+  QueueItemRow,
+  QueueStatus,
+  SystemLogRow,
+} from "./types";
+import { isoNow, randomId, randomToken } from "../lib/random";
+
+export const HOST_STORAGE_KEY = "janpengkaraoke.host.v1";
+export const GUEST_STORAGE_KEY = "janpengkaraoke.guest.v1";
+export const LANGUAGE_STORAGE_KEY = "janpengkaraoke.lang";
+
+const STATUSES: QueueStatus[] = ["pending", "approved", "playing", "completed", "rejected"];
+
+type Dict = Record<string, unknown>;
+
+function isDict(value: unknown): value is Dict {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function str(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function nullableStr(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function bool(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+function clampInt(value: unknown, fallback: number, min: number, max: number): number {
+  const number = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(number)));
+}
+
+function parseGroup(raw: unknown, groupNumber: number): HostGroupRow {
+  const row = isDict(raw) ? raw : {};
+  return {
+    groupNumber,
+    qrToken: str(row.qrToken) || randomToken(12),
+    currentClientId: nullableStr(row.currentClientId),
+    currentClientName: nullableStr(row.currentClientName),
+    isActive: bool(row.isActive, false),
+    isEnabled: bool(row.isEnabled, true),
+    lastConnectedAt: nullableStr(row.lastConnectedAt),
+    lastPlayedAt: nullableStr(row.lastPlayedAt),
+  };
+}
+
+function parseQueueItem(raw: unknown): QueueItemRow | null {
+  if (!isDict(raw)) return null;
+  const status = str(raw.status) as QueueStatus;
+  if (!STATUSES.includes(status)) return null;
+  const id = str(raw.id);
+  const videoId = str(raw.youtubeVideoId);
+  const groupNumber = Math.trunc(Number(raw.groupNumber));
+  const songTitle = str(raw.songTitle).trim();
+  if (!id || !songTitle || !VIDEO_ID_PATTERN.test(videoId) || groupNumber < 1 || groupNumber > GROUP_COUNT) {
+    return null;
+  }
+  return {
+    id,
+    groupNumber,
+    clientId: str(raw.clientId, "guest"),
+    clientName: str(raw.clientName, "Guest"),
+    youtubeVideoId: videoId,
+    songTitle,
+    artistName: str(raw.artistName),
+    thumbnailUrl: str(raw.thumbnailUrl) || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+    durationSeconds: clampInt(raw.durationSeconds, 0, 0, 86_400),
+    license: raw.license === "creativeCommon" ? "creativeCommon" : "youtube",
+    embeddable: bool(raw.embeddable, true),
+    status,
+    promotedAt: nullableStr(raw.promotedAt),
+    startedAt: nullableStr(raw.startedAt),
+    finishedAt: nullableStr(raw.finishedAt),
+    requestedAt: str(raw.requestedAt) || isoNow(),
+  };
+}
+
+function parseLog(raw: unknown): SystemLogRow | null {
+  if (!isDict(raw)) return null;
+  const id = Math.trunc(Number(raw.id));
+  const message = str(raw.message);
+  if (!Number.isFinite(id) || !message) return null;
+  return {
+    id,
+    logType: str(raw.logType, "info"),
+    message,
+    createdAt: str(raw.createdAt) || isoNow(),
+  };
+}
+
+/**
+ * Validates and repairs a saved/imported snapshot. Returns null only when the
+ * payload is not a JanpengKaraoke host backup at all.
+ */
+export function parseHostState(raw: unknown): HostState | null {
+  if (!isDict(raw) || raw.version !== 1 || !isDict(raw.profile)) return null;
+  const profileRaw = raw.profile;
+  const publicId = str(profileRaw.publicId);
+  const hostSecret = str(raw.hostSecret);
+  if (!/^[A-Za-z0-9_-]{4,64}$/.test(publicId) || hostSecret.length < 8) return null;
+  if (!Array.isArray(raw.groups) || !Array.isArray(raw.queue)) return null;
+
+  const rawGroups = raw.groups.filter(isDict);
+  const groups = Array.from({ length: GROUP_COUNT }, (_, index) => {
+    const groupNumber = index + 1;
+    const match = rawGroups.find((row) => Number(row.groupNumber) === groupNumber);
+    return parseGroup(match, groupNumber);
+  });
+
+  const queue = raw.queue.map(parseQueueItem).filter((item): item is QueueItemRow => item !== null);
+
+  // Only one song may be "playing" at a time; keep the most recently started one.
+  const playing = queue
+    .filter((item) => item.status === "playing")
+    .sort((a, b) => Date.parse(b.startedAt ?? b.requestedAt) - Date.parse(a.startedAt ?? a.requestedAt));
+  if (playing.length > 1) {
+    const keep = playing[0].id;
+    for (const item of queue) {
+      if (item.status === "playing" && item.id !== keep) item.status = "completed";
+    }
+  }
+
+  const stamp = isoNow();
+  const logs = Array.isArray(raw.logs)
+    ? raw.logs.map(parseLog).filter((entry): entry is SystemLogRow => entry !== null)
+    : [];
+
+  return {
+    version: 1,
+    profile: {
+      id: str(profileRaw.id) || randomId("host"),
+      publicId,
+      hostName: str(profileRaw.hostName).trim().slice(0, 40) || "JanpengKaraoke",
+      relayChannelId: str(profileRaw.relayChannelId) || publicId,
+      settings: normalizeSettings(
+        isDict(profileRaw.settings) ? (profileRaw.settings as Partial<HostSettings>) : undefined,
+        DEFAULT_SETTINGS,
+      ),
+      createdAt: str(profileRaw.createdAt) || stamp,
+      updatedAt: str(profileRaw.updatedAt) || stamp,
+    },
+    hostSecret,
+    groups,
+    queue,
+    logs,
+  };
+}
+
+export function loadHostState(): HostState {
+  try {
+    if (typeof window === "undefined") return createInitialState();
+    const raw = window.localStorage.getItem(HOST_STORAGE_KEY);
+    if (!raw) return createInitialState();
+    return parseHostState(JSON.parse(raw)) ?? createInitialState();
+  } catch {
+    return createInitialState();
+  }
+}
+
+/** Persists the snapshot; returns false when storage is full or blocked. */
+export function saveHostState(state: HostState): boolean {
+  try {
+    if (typeof window === "undefined") return false;
+    window.localStorage.setItem(HOST_STORAGE_KEY, JSON.stringify(state));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function serializeBackup(state: HostState): string {
+  return JSON.stringify(state, null, 2);
+}
+
+export function parseBackup(text: string): HostState | null {
+  try {
+    return parseHostState(JSON.parse(text));
+  } catch {
+    return null;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Guest device identity + language                                    */
+/* ------------------------------------------------------------------ */
+
+export interface GuestIdentity {
+  clientId: string;
+  name: string;
+}
+
+export function loadGuestIdentity(): GuestIdentity {
+  try {
+    if (typeof window !== "undefined") {
+      const raw = window.localStorage.getItem(GUEST_STORAGE_KEY);
+      if (raw) {
+        const parsed: unknown = JSON.parse(raw);
+        if (isDict(parsed) && typeof parsed.clientId === "string" && typeof parsed.name === "string") {
+          return { clientId: parsed.clientId, name: parsed.name };
+        }
+      }
+    }
+  } catch {
+    /* storage blocked: fall through to an in-memory identity */
+  }
+  return { clientId: randomId("guest"), name: "" };
+}
+
+export function saveGuestIdentity(identity: GuestIdentity): void {
+  try {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(identity));
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+export function loadLanguage(): Language {
+  try {
+    if (typeof window !== "undefined") {
+      const raw = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
+      if (raw === "th" || raw === "en") return raw;
+    }
+  } catch {
+    /* ignore */
+  }
+  return "th";
+}
+
+export function saveLanguage(language: Language): void {
+  try {
+    if (typeof window !== "undefined") window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+  } catch {
+    /* ignore */
+  }
+}
