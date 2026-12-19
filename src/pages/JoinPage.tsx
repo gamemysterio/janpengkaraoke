@@ -46,6 +46,7 @@ import { formatDuration } from "../lib/format";
 import { LanguageToggle } from "../components/LanguageToggle";
 import { InstallButton } from "../components/InstallButton";
 import { SongSearch } from "../components/SongSearch";
+import { haptic } from "../lib/native";
 
 const HOST_ID_PATTERN = /^[A-Za-z0-9_-]{4,64}$/;
 const QR_TOKEN_PATTERN = /^[A-Za-z0-9_-]{4,64}$/;
@@ -320,7 +321,8 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
       .sort((a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status]);
   }, [snapshot, groupNumber]);
   const playingItem = queue.find((item) => item.status === "playing") ?? null;
-  const nearEnd = Boolean(playingItem && snapshot?.nearEndItemId === playingItem.id);
+  const nearEndId = snapshot?.nearEndByGroup?.[groupNumber] ?? snapshot?.nearEndItemId;
+  const nearEnd = Boolean(playingItem && nearEndId === playingItem.id);
   const relayConnected = relayStatus === "connected";
   const canReachHost = relayConnected && hostOnline;
   const queueFull = Boolean(
@@ -418,6 +420,7 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
       pushNotice(t("join.hostOfflineSend"), "error");
       return;
     }
+    haptic("light");
     awaitingRef.current = true;
     setSending(true);
     clearPendingTimer();

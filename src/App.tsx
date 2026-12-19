@@ -19,6 +19,7 @@ export default function App() {
           }
         >
           <Route index element={null} />
+          <Route path="stage/:stageNumber" element={null} />
           <Route path="queue" element={<QueuePage />} />
           <Route path="groups" element={<GroupsPage />} />
           <Route path="settings" element={<SettingsPage />} />

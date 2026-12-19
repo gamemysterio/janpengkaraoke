@@ -16,6 +16,7 @@ import type {
   VideoInfo,
 } from "../db/types";
 import { loadHostState, parseBackup, saveHostState, serializeBackup } from "../db/localDb";
+import { GROUP_COUNT } from "../db/schema";
 import {
   advanceQueue,
   applyPresence,
@@ -24,11 +25,13 @@ import {
   buildPublicSnapshot,
   groupCounts as computeGroupCounts,
   historyItems,
+  moveQueueItem,
   pendingItems,
   playItem,
   playingItem,
   rejectItem,
   renameHost as renameHostInState,
+  reorderQueueGroup,
   requestSong,
   rotateGroupToken,
   setGroupEnabled,
@@ -40,6 +43,19 @@ import { buildJoinUrl } from "../lib/links";
 import { formatTimestampForFile } from "../lib/format";
 
 export type HostConnStatus = "connecting" | "online" | "offline";
+
+const ACTIVE_STAGE_KEY = "janpengkaraoke.activeStage";
+
+function loadActiveStage(): number {
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_STAGE_KEY);
+    const n = Number(raw);
+    if (Number.isInteger(n) && n >= 1 && n <= GROUP_COUNT) return n;
+  } catch {
+    /* storage blocked */
+  }
+  return 1;
+}
 
 export interface ToastItem {
   id: number;
@@ -53,11 +69,19 @@ interface HostContextValue {
   relayUrl: string;
   guests: PresenceGuest[];
   nearEndItemId: string | null;
+  nearEndByGroup: Record<number, string | null>;
+  activeGroup: number;
+  setActiveGroup: (groupNumber: number) => void;
   pending: QueueItemRow[];
   approved: QueueItemRow[];
   playing: QueueItemRow | null;
   history: QueueItemRow[];
+  stagePending: QueueItemRow[];
+  stageApproved: QueueItemRow[];
+  stagePlaying: QueueItemRow | null;
+  stageHistory: QueueItemRow[];
   groupCounts: Record<number, number>;
+  playingByGroup: Record<number, QueueItemRow>;
   joinUrls: Record<number, string>;
   toasts: ToastItem[];
   pushToast: (text: string, tone?: ToastItem["tone"]) => void;
@@ -67,10 +91,12 @@ interface HostContextValue {
   approve: (id: string) => void;
   reject: (id: string) => void;
   playNow: (id: string) => void;
-  playNext: () => void;
-  skipCurrent: () => void;
-  handleVideoEnded: () => void;
-  markNearEnd: (id: string) => void;
+  playNext: (groupNumber?: number) => void;
+  skipCurrent: (groupNumber?: number) => void;
+  handleVideoEnded: (groupNumber?: number) => void;
+  markNearEnd: (id: string, groupNumber?: number) => void;
+  moveItem: (id: string, direction: "up" | "down") => void;
+  reorderGroup: (groupNumber: number, status: "pending" | "approved", orderedIds: string[]) => void;
   toggleGroup: (groupNumber: number) => void;
   rotateQr: (groupNumber: number) => void;
   exportBackup: () => void;
@@ -84,11 +110,22 @@ export function HostProvider({ children }: { children: ReactNode }) {
   const stateRef = useRef(state);
   const [status, setStatus] = useState<HostConnStatus>("connecting");
   const [guests, setGuests] = useState<PresenceGuest[]>([]);
-  const [nearEndItemId, setNearEndItemId] = useState<string | null>(null);
+  const [nearEndByGroup, setNearEndByGroup] = useState<Record<number, string | null>>({});
+  const [activeGroup, setActiveGroupState] = useState<number>(() => loadActiveStage());
   const [relayGeneration, setRelayGeneration] = useState(0);
   const relayRef = useRef<RelayHandle | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastSeq = useRef(0);
+
+  const setActiveGroup = useCallback((groupNumber: number) => {
+    const safe = Math.min(GROUP_COUNT, Math.max(1, Math.trunc(groupNumber) || 1));
+    setActiveGroupState(safe);
+    try {
+      window.localStorage.setItem(ACTIVE_STAGE_KEY, String(safe));
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   // A brand-new host must be persisted immediately so its host ID and QR
   // links survive a page refresh even before the first action.
@@ -203,10 +240,11 @@ export function HostProvider({ children }: { children: ReactNode }) {
   // ---- Push every change to guest devices --------------------------------
   useEffect(() => {
     if (status !== "online") return;
-    const snapshot = buildPublicSnapshot(state, guests, nearEndItemId);
+    const activeNearEnd = nearEndByGroup[activeGroup] ?? null;
+    const snapshot = buildPublicSnapshot(state, guests, activeNearEnd, nearEndByGroup);
     const data: HostToGuestMessage = { kind: "STATE", state: snapshot };
     relayRef.current?.send({ type: "BROADCAST", data });
-  }, [state, guests, nearEndItemId, status]);
+  }, [state, guests, nearEndByGroup, activeGroup, status]);
 
   // ---- Actions -----------------------------------------------------------
   const renameHost = useCallback(
@@ -223,32 +261,69 @@ export function HostProvider({ children }: { children: ReactNode }) {
 
   const reject = useCallback((id: string) => commit(rejectItem(stateRef.current, id, Date.now())), [commit]);
 
+  const clearNearEnd = useCallback((groupNumber: number) => {
+    setNearEndByGroup((previous) =>
+      previous[groupNumber] === null || previous[groupNumber] === undefined
+        ? previous
+        : { ...previous, [groupNumber]: null },
+    );
+  }, []);
+
   const playNow = useCallback(
     (id: string) => {
-      setNearEndItemId(null);
+      const target = stateRef.current.queue.find((row) => row.id === id);
+      if (target) clearNearEnd(target.groupNumber);
       commit(playItem(stateRef.current, id, Date.now()));
+    },
+    [commit, clearNearEnd],
+  );
+
+  const playNext = useCallback(
+    (groupNumber?: number) => {
+      const group = groupNumber ?? activeGroup;
+      clearNearEnd(group);
+      commit(advanceQueue(stateRef.current, "manual", Date.now(), group));
+    },
+    [commit, activeGroup, clearNearEnd],
+  );
+
+  const skipCurrent = useCallback(
+    (groupNumber?: number) => {
+      const group = groupNumber ?? activeGroup;
+      clearNearEnd(group);
+      commit(advanceQueue(stateRef.current, "skipped", Date.now(), group));
+    },
+    [commit, activeGroup, clearNearEnd],
+  );
+
+  const handleVideoEnded = useCallback(
+    (groupNumber?: number) => {
+      const group = groupNumber ?? activeGroup;
+      clearNearEnd(group);
+      commit(advanceQueue(stateRef.current, "ended", Date.now(), group));
+    },
+    [commit, activeGroup, clearNearEnd],
+  );
+
+  const markNearEnd = useCallback((id: string, groupNumber?: number) => {
+    const group = groupNumber ?? stateRef.current.queue.find((row) => row.id === id)?.groupNumber;
+    if (!group) return;
+    setNearEndByGroup((previous) => (previous[group] === id ? previous : { ...previous, [group]: id }));
+  }, []);
+
+  const moveItem = useCallback(
+    (id: string, direction: "up" | "down") => {
+      commit(moveQueueItem(stateRef.current, id, direction, Date.now()));
     },
     [commit],
   );
 
-  const playNext = useCallback(() => {
-    setNearEndItemId(null);
-    commit(advanceQueue(stateRef.current, "manual", Date.now()));
-  }, [commit]);
-
-  const skipCurrent = useCallback(() => {
-    setNearEndItemId(null);
-    commit(advanceQueue(stateRef.current, "skipped", Date.now()));
-  }, [commit]);
-
-  const handleVideoEnded = useCallback(() => {
-    setNearEndItemId(null);
-    commit(advanceQueue(stateRef.current, "ended", Date.now()));
-  }, [commit]);
-
-  const markNearEnd = useCallback((id: string) => {
-    setNearEndItemId((previous) => (previous === id ? previous : id));
-  }, []);
+  const reorderGroup = useCallback(
+    (groupNumber: number, status: "pending" | "approved", orderedIds: string[]) => {
+      commit(reorderQueueGroup(stateRef.current, groupNumber, status, orderedIds, Date.now()));
+    },
+    [commit],
+  );
 
   const toggleGroup = useCallback(
     (groupNumber: number) => {
@@ -280,7 +355,7 @@ export function HostProvider({ children }: { children: ReactNode }) {
     (text: string): boolean => {
       const parsed = parseBackup(text);
       if (!parsed) return false;
-      setNearEndItemId(null);
+      setNearEndByGroup({});
       setGuests([]);
       commit(parsed);
       // The imported host may have a different channel/secret, so reconnect.
@@ -295,7 +370,19 @@ export function HostProvider({ children }: { children: ReactNode }) {
   const approved = useMemo(() => approvedItems(state.queue), [state.queue]);
   const playing = useMemo(() => playingItem(state.queue), [state.queue]);
   const history = useMemo(() => historyItems(state.queue), [state.queue]);
+  const stagePending = useMemo(() => pendingItems(state.queue, activeGroup), [state.queue, activeGroup]);
+  const stageApproved = useMemo(() => approvedItems(state.queue, activeGroup), [state.queue, activeGroup]);
+  const stagePlaying = useMemo(() => playingItem(state.queue, activeGroup), [state.queue, activeGroup]);
+  const stageHistory = useMemo(() => historyItems(state.queue, activeGroup), [state.queue, activeGroup]);
   const groupCounts = useMemo(() => computeGroupCounts(state.queue), [state.queue]);
+  const playingByGroup = useMemo(() => {
+    const map: Record<number, QueueItemRow> = {};
+    for (const item of state.queue) {
+      if (item.status === "playing" && !map[item.groupNumber]) map[item.groupNumber] = item;
+    }
+    return map;
+  }, [state.queue]);
+  const nearEndItemId = nearEndByGroup[activeGroup] ?? null;
   const qrSignature = state.groups.map((group) => `${group.groupNumber}:${group.qrToken}`).join("|");
   const joinUrls = useMemo(() => {
     const map: Record<number, string> = {};
@@ -316,11 +403,19 @@ export function HostProvider({ children }: { children: ReactNode }) {
       relayUrl,
       guests,
       nearEndItemId,
+      nearEndByGroup,
+      activeGroup,
+      setActiveGroup,
       pending,
       approved,
       playing,
       history,
+      stagePending,
+      stageApproved,
+      stagePlaying,
+      stageHistory,
       groupCounts,
+      playingByGroup,
       joinUrls,
       toasts,
       pushToast,
@@ -334,6 +429,8 @@ export function HostProvider({ children }: { children: ReactNode }) {
       skipCurrent,
       handleVideoEnded,
       markNearEnd,
+      moveItem,
+      reorderGroup,
       toggleGroup,
       rotateQr,
       exportBackup,
@@ -345,11 +442,19 @@ export function HostProvider({ children }: { children: ReactNode }) {
       relayUrl,
       guests,
       nearEndItemId,
+      nearEndByGroup,
+      activeGroup,
+      setActiveGroup,
       pending,
       approved,
       playing,
       history,
+      stagePending,
+      stageApproved,
+      stagePlaying,
+      stageHistory,
       groupCounts,
+      playingByGroup,
       joinUrls,
       toasts,
       pushToast,
@@ -363,6 +468,8 @@ export function HostProvider({ children }: { children: ReactNode }) {
       skipCurrent,
       handleVideoEnded,
       markNearEnd,
+      moveItem,
+      reorderGroup,
       toggleGroup,
       rotateQr,
       exportBackup,

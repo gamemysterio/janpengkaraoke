@@ -7,12 +7,14 @@ import {
   buildPublicSnapshot,
   createInitialState,
   historyItems,
+  moveQueueItem,
   normalizeSettings,
   pendingItems,
   playItem,
   playNextApproved,
   playingItem,
   rejectItem,
+  reorderQueueGroup,
   requestSong,
   rotateGroupToken,
   setGroupEnabled,
@@ -378,6 +380,80 @@ describe("settings, groups and presence", () => {
     expect(JSON.stringify(snapshot)).not.toContain("hostSecret");
   });
 });
+
+describe("queue reordering and 10 independent stages", () => {
+  it("moves approved songs up/down and plays in the new order", () => {
+    const state = createInitialState(NOW);
+    const a = expectOk(requestSong(state, input({ video: video({ youtubeVideoId: "aaaaaaaaaaa", songTitle: "A" }) }), NOW));
+    const b = expectOk(
+      requestSong(a.state, input({ video: video({ youtubeVideoId: "bbbbbbbbbbb", songTitle: "B" }) }), NOW + 1000),
+    );
+    const c = expectOk(
+      requestSong(b.state, input({ video: video({ youtubeVideoId: "ccccccccccc", songTitle: "C" }) }), NOW + 2000),
+    );
+    expect(approvedItems(c.state.queue).map((item) => item.songTitle)).toEqual(["A", "B", "C"]);
+
+    const moved = moveQueueItem(c.state, c.item.id, "up", NOW + 3000);
+    expect(approvedItems(moved.queue).map((item) => item.songTitle)).toEqual(["A", "C", "B"]);
+    expect(moved.logs.at(-1)?.logType).toBe("queue_reordered");
+
+    const first = moveQueueItem(moved, c.item.id, "up", NOW + 3500);
+    expect(approvedItems(first.queue).map((item) => item.songTitle)).toEqual(["C", "A", "B"]);
+    // Moving past the top edge is a no-op.
+    expect(moveQueueItem(first, c.item.id, "up", NOW + 3600)).toBe(first);
+
+    const playing = playItem(first, c.item.id, NOW + 4000);
+    const next = advanceQueue(playing, "ended", NOW + 200_000);
+    expect(playingItem(next.queue)?.songTitle).toBe("A");
+  });
+
+  it("applies a full drag-and-drop order and reorders pending songs", () => {
+    const base = withAutoApproveOff(createInitialState(NOW));
+    const a = expectOk(requestSong(base, input({ video: video({ youtubeVideoId: "aaaaaaaaaaa", songTitle: "A" }) }), NOW));
+    const b = expectOk(
+      requestSong(a.state, input({ video: video({ youtubeVideoId: "bbbbbbbbbbb", songTitle: "B" }) }), NOW + 1000),
+    );
+    const c = expectOk(
+      requestSong(b.state, input({ video: video({ youtubeVideoId: "ccccccccccc", songTitle: "C" }) }), NOW + 2000),
+    );
+    expect(pendingItems(c.state.queue).map((item) => item.songTitle)).toEqual(["A", "B", "C"]);
+
+    const reordered = reorderQueueGroup(c.state, 1, "pending", [c.item.id, a.item.id, b.item.id], NOW + 3000);
+    expect(pendingItems(reordered.queue).map((item) => item.songTitle)).toEqual(["C", "A", "B"]);
+
+    const down = moveQueueItem(reordered, a.item.id, "down", NOW + 3500);
+    expect(pendingItems(down.queue).map((item) => item.songTitle)).toEqual(["C", "B", "A"]);
+  });
+
+  it("keeps 10 stages independent: each group has its own playing song and queue", () => {
+    const state = createInitialState(NOW);
+    const g1a = expectOk(requestSong(state, input({ groupNumber: 1, video: video({ youtubeVideoId: "aaaaaaaaaaa", songTitle: "G1-A" }) }), NOW));
+    const g1b = expectOk(
+      requestSong(g1a.state, input({ groupNumber: 1, video: video({ youtubeVideoId: "bbbbbbbbbbb", songTitle: "G1-B" }) }), NOW + 1000),
+    );
+    const g2a = expectOk(
+      requestSong(g1b.state, input({ groupNumber: 2, clientId: "guest_2", video: video({ youtubeVideoId: "ccccccccccc", songTitle: "G2-A" }) }), NOW + 2000),
+    );
+    let multi = playItem(g2a.state, g1a.item.id, NOW + 3000);
+    multi = playItem(multi, g2a.item.id, NOW + 4000);
+
+    expect(playingItem(multi.queue, 1)?.songTitle).toBe("G1-A");
+    expect(playingItem(multi.queue, 2)?.songTitle).toBe("G2-A");
+    expect(approvedItems(multi.queue, 1).map((item) => item.songTitle)).toEqual(["G1-B"]);
+
+    const endedStage1 = advanceQueue(multi, "ended", NOW + 200_000, 1);
+    expect(playingItem(endedStage1.queue, 1)?.songTitle).toBe("G1-B");
+    expect(playingItem(endedStage1.queue, 2)?.songTitle).toBe("G2-A");
+    expect(historyItems(endedStage1.queue, 1).map((item) => item.songTitle)).toEqual(["G1-A"]);
+
+    const snapshot = buildPublicSnapshot(endStage(multi, 1), [], null, { 1: null, 2: null });
+    expect(snapshot.nearEndByGroup).toEqual({ 1: null, 2: null });
+  });
+});
+
+function endStage(state: HostState, groupNumber: number): HostState {
+  return advanceQueue(state, "ended", NOW + 200_000, groupNumber);
+}
 
 describe("localStorage snapshot parsing", () => {
   it("round-trips an exported backup", () => {

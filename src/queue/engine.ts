@@ -148,41 +148,74 @@ export function trimQueue(queue: QueueItemRow[]): QueueItemRow[] {
 const byRequestedAt = (a: QueueItemRow, b: QueueItemRow): number =>
   Date.parse(a.requestedAt) - Date.parse(b.requestedAt) || a.id.localeCompare(b.id);
 
-export function pendingItems(queue: QueueItemRow[]): QueueItemRow[] {
-  return queue.filter((item) => item.status === "pending").sort(byRequestedAt);
+/** Manual order first, then request time for legacy rows without an order. */
+const byQueueOrder = (a: QueueItemRow, b: QueueItemRow): number => {
+  const ao = Number.isFinite(a.order) ? a.order : Number.MAX_SAFE_INTEGER;
+  const bo = Number.isFinite(b.order) ? b.order : Number.MAX_SAFE_INTEGER;
+  return ao - bo || byRequestedAt(a, b);
+};
+
+function maxOrder(queue: QueueItemRow[]): number {
+  let max = 0;
+  for (const item of queue) {
+    if (Number.isFinite(item.order) && item.order > max) max = item.order;
+  }
+  return max;
 }
 
-export function approvedItems(queue: QueueItemRow[]): QueueItemRow[] {
-  return queue
+function nextOrder(queue: QueueItemRow[]): number {
+  return maxOrder(queue) + 1;
+}
+
+function scoped(queue: QueueItemRow[], groupNumber?: number): QueueItemRow[] {
+  return groupNumber === undefined ? queue : queue.filter((item) => item.groupNumber === groupNumber);
+}
+
+export function pendingItems(queue: QueueItemRow[], groupNumber?: number): QueueItemRow[] {
+  return scoped(queue, groupNumber)
+    .filter((item) => item.status === "pending")
+    .sort(byQueueOrder);
+}
+
+export function approvedItems(queue: QueueItemRow[], groupNumber?: number): QueueItemRow[] {
+  return scoped(queue, groupNumber)
     .filter((item) => item.status === "approved")
-    .sort(
-      (a, b) =>
-        Date.parse(a.promotedAt ?? a.requestedAt) - Date.parse(b.promotedAt ?? b.requestedAt) ||
-        byRequestedAt(a, b),
-    );
+    .sort(byQueueOrder);
 }
 
-export function playingItem(queue: QueueItemRow[]): QueueItemRow | null {
-  return queue.find((item) => item.status === "playing") ?? null;
+export function playingItem(queue: QueueItemRow[], groupNumber?: number): QueueItemRow | null {
+  const list = scoped(queue, groupNumber).filter((item) => item.status === "playing");
+  if (list.length <= 1) return list[0] ?? null;
+  return list.sort((a, b) => Date.parse(b.startedAt ?? b.requestedAt) - Date.parse(a.startedAt ?? a.requestedAt))[0];
 }
 
-export function historyItems(queue: QueueItemRow[]): QueueItemRow[] {
-  return queue
+export function playingItemsByGroup(queue: QueueItemRow[]): Record<number, QueueItemRow | null> {
+  const map: Record<number, QueueItemRow | null> = {};
+  for (const item of queue) {
+    if (item.status === "playing" && !map[item.groupNumber]) map[item.groupNumber] = item;
+  }
+  return map;
+}
+
+export function historyItems(queue: QueueItemRow[], groupNumber?: number): QueueItemRow[] {
+  return scoped(queue, groupNumber)
     .filter((item) => item.status === "completed" || item.status === "rejected")
     .sort((a, b) => Date.parse(b.finishedAt ?? b.requestedAt) - Date.parse(a.finishedAt ?? a.requestedAt));
 }
 
-export function activeItems(queue: QueueItemRow[]): QueueItemRow[] {
-  return queue.filter((item) => item.status === "playing" || item.status === "approved" || item.status === "pending");
+export function activeItems(queue: QueueItemRow[], groupNumber?: number): QueueItemRow[] {
+  return scoped(queue, groupNumber).filter(
+    (item) => item.status === "playing" || item.status === "approved" || item.status === "pending",
+  );
 }
 
 /** Active songs of one group in stage order: playing first, then approved, then pending. */
 export function groupActiveItems(queue: QueueItemRow[], groupNumber: number): QueueItemRow[] {
-  const items = activeItems(queue).filter((item) => item.groupNumber === groupNumber);
+  const items = activeItems(queue, groupNumber);
   const rank = (status: QueueItemRow["status"]): number => (status === "playing" ? 0 : status === "approved" ? 1 : 2);
   return items.sort((a, b) => {
     if (rank(a.status) !== rank(b.status)) return rank(a.status) - rank(b.status);
-    return byRequestedAt(a, b);
+    return byQueueOrder(a, b);
   });
 }
 
@@ -309,6 +342,7 @@ export function requestSong(state: HostState, rawInput: RequestInput, now: numbe
     clientName,
     ...input.video,
     status: auto ? "approved" : "pending",
+    order: nextOrder(state.queue),
     promotedAt: auto ? stamp : null,
     startedAt: null,
     finishedAt: null,
@@ -327,7 +361,9 @@ export function approveItem(state: HostState, id: string, now: number = Date.now
   const item = state.queue.find((row) => row.id === id);
   if (!item || item.status !== "pending") return state;
   const stamp = isoNow(now);
-  const queue = state.queue.map((row) => (row.id === id ? { ...row, status: "approved" as const, promotedAt: stamp } : row));
+  const queue = state.queue.map((row) =>
+    row.id === id ? { ...row, status: "approved" as const, order: nextOrder(state.queue), promotedAt: stamp } : row,
+  );
   return logEvent({ ...state, queue }, "song_approved", `Approved "${item.songTitle}" (group ${item.groupNumber})`, now);
 }
 
@@ -341,11 +377,11 @@ export function rejectItem(state: HostState, id: string, now: number = Date.now(
   return logEvent({ ...state, queue }, "song_rejected", `Rejected "${item.songTitle}" (group ${item.groupNumber})`, now);
 }
 
-/** Finishes any currently playing song and starts the target (approved or pending). */
+/** Finishes the song playing on this group's stage and starts the target (approved or pending). */
 export function playItem(state: HostState, id: string, now: number = Date.now()): HostState {
   const target = state.queue.find((row) => row.id === id);
   if (!target || (target.status !== "approved" && target.status !== "pending")) return state;
-  const current = playingItem(state.queue);
+  const current = playingItem(state.queue, target.groupNumber);
   if (current && current.id === target.id) return state;
 
   const stamp = isoNow(now);
@@ -384,13 +420,15 @@ export function advanceQueue(
   state: HostState,
   reason: "ended" | "skipped" | "manual" = "ended",
   now: number = Date.now(),
+  groupNumber?: number,
 ): HostState {
   const stamp = isoNow(now);
-  const current = playingItem(state.queue);
+  const current = playingItem(state.queue, groupNumber);
   if (!current) {
-    if (reason === "manual") return playNextApproved(state, now);
+    if (reason === "manual") return playNextApproved(state, now, groupNumber);
     return state;
   }
+  const targetGroup = groupNumber ?? current.groupNumber;
 
   const logs: Array<{ logType: string; message: string }> = [
     {
@@ -402,7 +440,7 @@ export function advanceQueue(
     row.id === current.id ? { ...row, status: "completed" as const, finishedAt: stamp } : row,
   );
   let groups = state.groups;
-  const next = approvedItems(queue)[0];
+  const next = approvedItems(queue, targetGroup)[0];
   if (next) {
     queue = queue.map((row) =>
       row.id === next.id ? { ...row, status: "playing" as const, startedAt: stamp, finishedAt: null } : row,
@@ -418,11 +456,86 @@ export function advanceQueue(
   return logEvents({ ...state, queue: trimQueue(queue), groups }, logs, now);
 }
 
-export function playNextApproved(state: HostState, now: number = Date.now()): HostState {
-  if (playingItem(state.queue)) return state;
-  const next = approvedItems(state.queue)[0];
+export function playNextApproved(state: HostState, now: number = Date.now(), groupNumber?: number): HostState {
+  if (playingItem(state.queue, groupNumber)) return state;
+  const next = approvedItems(state.queue, groupNumber)[0];
   if (!next) return state;
   return playItem(state, next.id, now);
+}
+
+/* ------------------------------------------------------------------ */
+/* Queue reordering (per group + status)                               */
+/* ------------------------------------------------------------------ */
+
+function applyGroupOrder(
+  state: HostState,
+  groupNumber: number,
+  status: "pending" | "approved",
+  orderedIds: string[],
+  now: number,
+): HostState {
+  const siblings = state.queue
+    .filter((row) => row.groupNumber === groupNumber && row.status === status)
+    .sort(byQueueOrder);
+  if (siblings.length < 2) return state;
+  const byId = new Map(siblings.map((row) => [row.id, row]));
+  const normalized: QueueItemRow[] = [];
+  for (const id of orderedIds) {
+    const row = byId.get(id);
+    if (row) {
+      normalized.push(row);
+      byId.delete(id);
+    }
+  }
+  for (const row of siblings) {
+    if (byId.has(row.id)) normalized.push(row);
+  }
+  const unchanged = normalized.every((row, index) => row.id === siblings[index].id);
+  if (unchanged) return state;
+
+  const start = maxOrder(state.queue) + 1;
+  const orderById = new Map(normalized.map((row, index) => [row.id, start + index]));
+  const queue = state.queue.map((row) =>
+    orderById.has(row.id) ? { ...row, order: orderById.get(row.id)! } : row,
+  );
+  const moved = normalized.findIndex((row, index) => row.id !== siblings[index].id);
+  return logEvent(
+    { ...state, queue },
+    "queue_reordered",
+    `Reordered ${status} queue for group ${groupNumber} (${normalized[moved]?.songTitle ?? "item"})`,
+    now,
+  );
+}
+
+/** Moves a pending/approved song one slot up or down inside its group's queue. */
+export function moveQueueItem(
+  state: HostState,
+  id: string,
+  direction: "up" | "down",
+  now: number = Date.now(),
+): HostState {
+  const item = state.queue.find((row) => row.id === id);
+  if (!item || (item.status !== "pending" && item.status !== "approved")) return state;
+  const siblings = state.queue
+    .filter((row) => row.groupNumber === item.groupNumber && row.status === item.status)
+    .sort(byQueueOrder);
+  const index = siblings.findIndex((row) => row.id === id);
+  const target = direction === "up" ? index - 1 : index + 1;
+  if (index < 0 || target < 0 || target >= siblings.length) return state;
+  const ids = siblings.map((row) => row.id);
+  [ids[index], ids[target]] = [ids[target], ids[index]];
+  return applyGroupOrder(state, item.groupNumber, item.status as "pending" | "approved", ids, now);
+}
+
+/** Applies a full drag-and-drop order for one group's pending or approved queue. */
+export function reorderQueueGroup(
+  state: HostState,
+  groupNumber: number,
+  status: "pending" | "approved",
+  orderedIds: string[],
+  now: number = Date.now(),
+): HostState {
+  return applyGroupOrder(state, groupNumber, status, orderedIds, now);
 }
 
 export function updateSettings(
@@ -529,12 +642,13 @@ export function buildPublicSnapshot(
   state: HostState,
   guests: PresenceGuest[],
   nearEndItemId: string | null,
+  nearEndByGroup?: Record<number, string | null>,
 ): PublicSnapshot {
   const queue = activeItems(state.queue)
     .sort((a, b) => {
       const rank = (status: QueueItemRow["status"]): number =>
         status === "playing" ? 0 : status === "approved" ? 1 : 2;
-      return rank(a.status) - rank(b.status) || byRequestedAt(a, b);
+      return rank(a.status) - rank(b.status) || a.groupNumber - b.groupNumber || byQueueOrder(a, b);
     })
     .map((item) => ({
       id: item.id,
@@ -565,6 +679,7 @@ export function buildPublicSnapshot(
     })),
     queue,
     nearEndItemId,
+    ...(nearEndByGroup ? { nearEndByGroup } : {}),
     updatedAt: state.profile.updatedAt,
   };
 }

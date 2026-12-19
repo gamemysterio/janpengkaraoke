@@ -30,11 +30,24 @@ export type ClientHello =
       token?: string;
     };
 
+export interface RelayStats {
+  channels: number;
+  hosts: number;
+  guests: number;
+  uptimeSec: number;
+  messagesIn: number;
+  messagesOut: number;
+  rateLimited: number;
+}
+
 export type ClientMessage =
   | ClientHello
   | { type: "TO_HOST"; data: GuestToHostMessage }
   | { type: "TO_GUEST"; to: string; data: HostToGuestMessage }
-  | { type: "BROADCAST"; data: HostToGuestMessage };
+  | { type: "BROADCAST"; data: HostToGuestMessage }
+  | { type: "PING"; t?: number }
+  | { type: "PONG"; t?: number }
+  | { type: "RELAY_STATS" };
 
 export type ServerMessage =
   | { type: "WELCOME"; role: "host" | "guest"; channel: string }
@@ -42,7 +55,15 @@ export type ServerMessage =
   | { type: "PRESENCE"; guests: PresenceGuest[] }
   | { type: "HOST_STATUS"; online: boolean; hostName?: string }
   | { type: "GUEST_MSG"; from: PresenceGuest; data: GuestToHostMessage }
-  | { type: "FROM_HOST"; data: HostToGuestMessage };
+  | { type: "FROM_HOST"; data: HostToGuestMessage }
+  | { type: "PONG"; t: number | null; serverTime: number }
+  | {
+      type: "RELAY_STATS";
+      stats: {
+        channel: { guests: number; hostOnline: boolean } | null;
+        relay: RelayStats;
+      };
+    };
 
 export const CHANNEL_PATTERN = /^[A-Za-z0-9_-]{4,64}$/;
 export const GUEST_GROUP_LIMIT = 100;

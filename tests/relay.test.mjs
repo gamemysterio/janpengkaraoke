@@ -124,6 +124,17 @@ test("relay: host and guest handshake, request forwarding and broadcasts", async
   assert.equal(hostStatus.online, true);
   assert.equal(hostStatus.hostName, "Peng Stage");
 
+  host.send({ type: "PING", t: 12345 });
+  const pong = await host.next((m) => m.type === "PONG");
+  assert.equal(pong.t, 12345);
+  assert.equal(typeof pong.serverTime, "number");
+
+  host.send({ type: "RELAY_STATS" });
+  const relayStats = await host.next((m) => m.type === "RELAY_STATS");
+  assert.equal(relayStats.stats.channel.guests, 1);
+  assert.equal(relayStats.stats.channel.hostOnline, true);
+  assert.equal(typeof relayStats.stats.relay.uptimeSec, "number");
+
   const presence = await host.next((m) => m.type === "PRESENCE");
   assert.equal(presence.guests.length, 1);
   assert.equal(presence.guests[0].clientId, "guest_aaaa");
@@ -276,6 +287,54 @@ test("http: health, metadata validation and JSON 404 for unknown api routes", as
   const missingApi = await fetch(`${env.base}/api/does-not-exist`);
   assert.equal(missingApi.status, 404);
   assert.deepEqual(await missingApi.json(), { ok: false, error: "NOT_FOUND" });
+});
+
+test("http: new format endpoints (parse-video, url lookup, QR PNG, detailed health, bad JSON)", async (t) => {
+  const env = await startServer(t);
+
+  const detailed = await fetch(`${env.base}/api/health/detailed`).then((response) => response.json());
+  assert.equal(detailed.ok, true);
+  assert.equal(detailed.features.qrPng, true);
+  assert.ok(Array.isArray(detailed.features.videoFormats));
+  assert.equal(typeof detailed.relay.channels, "number");
+
+  const fromShorts = await fetch(`${env.base}/api/parse-video?url=${encodeURIComponent("https://www.youtube.com/shorts/dQw4w9WgXcQ?si=abc")}`).then((r) => r.json());
+  assert.equal(fromShorts.ok, true);
+  assert.equal(fromShorts.videoId, "dQw4w9WgXcQ");
+  assert.equal(fromShorts.embedUrl, "https://www.youtube.com/embed/dQw4w9WgXcQ");
+
+  const fromShareText = await fetch(
+    `${env.base}/api/parse-video?url=${encodeURIComponent("ดูคลิปนี้ https://youtu.be/dQw4w9WgXcQ?t=10")}`,
+  ).then((r) => r.json());
+  assert.equal(fromShareText.videoId, "dQw4w9WgXcQ");
+
+  const fromMusic = await fetch(
+    `${env.base}/api/parse-video?url=${encodeURIComponent("music.youtube.com/watch?v=dQw4w9WgXcQ")}`,
+  ).then((r) => r.json());
+  assert.equal(fromMusic.videoId, "dQw4w9WgXcQ");
+
+  const badParse = await fetch(`${env.base}/api/parse-video?url=${encodeURIComponent("not a video!")}`);
+  assert.equal(badParse.status, 400);
+  assert.deepEqual(await badParse.json(), { ok: false, error: "VIDEO_ID_INVALID" });
+
+  const badUrlLookup = await fetch(`${env.base}/api/yt-video-status?url=${encodeURIComponent("not a video!")}`);
+  assert.equal(badUrlLookup.status, 400);
+  assert.deepEqual(await badUrlLookup.json(), { ok: false, error: "VIDEO_ID_INVALID" });
+
+  const qr = await fetch(`${env.base}/api/qr?text=${encodeURIComponent("https://example.com/join")}`);
+  assert.equal(qr.status, 200);
+  assert.equal(qr.headers.get("content-type"), "image/png");
+  const qrBytes = new Uint8Array(await qr.arrayBuffer());
+  assert.equal(qrBytes[0], 0x89);
+  assert.equal(qrBytes[1], 0x50);
+
+  const badJson = await fetch(`${env.base}/api/yt-video-status`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{broken",
+  });
+  assert.equal(badJson.status, 400);
+  assert.deepEqual(await badJson.json(), { ok: false, error: "BAD_JSON" });
 });
 
 test("http: search endpoint validates query and mode before calling YouTube", async (t) => {

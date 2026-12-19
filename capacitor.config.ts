@@ -9,11 +9,34 @@ const config: CapacitorConfig = {
   appId: "com.janpeng.karaoke",
   appName: "JanpengKaraoke",
   webDir: "dist",
+  backgroundColor: "#07050c",
   server: {
     androidScheme: "https",
+    cleartext: false,
   },
   android: {
     allowMixedContent: false,
+    backgroundColor: "#07050c",
+  },
+  ios: {
+    contentInset: "automatic",
+    backgroundColor: "#07050c",
+  },
+  plugins: {
+    SplashScreen: {
+      launchShowDuration: 700,
+      backgroundColor: "#07050c",
+      androidScaleType: "CENTER_CROP",
+      showSpinner: false,
+    },
+    StatusBar: {
+      style: "DARK",
+      backgroundColor: "#07050c",
+    },
+    Keyboard: {
+      resize: "body",
+      resizeOnFullScreen: true,
+    },
   },
 };
 

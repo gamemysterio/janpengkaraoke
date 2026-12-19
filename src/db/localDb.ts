@@ -81,6 +81,7 @@ function parseQueueItem(raw: unknown): QueueItemRow | null {
     license: raw.license === "creativeCommon" ? "creativeCommon" : "youtube",
     embeddable: bool(raw.embeddable, true),
     status,
+    order: Number.isFinite(Number(raw.order)) ? Math.trunc(Number(raw.order)) : -1,
     promotedAt: nullableStr(raw.promotedAt),
     startedAt: nullableStr(raw.startedAt),
     finishedAt: nullableStr(raw.finishedAt),
@@ -122,15 +123,41 @@ export function parseHostState(raw: unknown): HostState | null {
 
   const queue = raw.queue.map(parseQueueItem).filter((item): item is QueueItemRow => item !== null);
 
-  // Only one song may be "playing" at a time; keep the most recently started one.
-  const playing = queue
-    .filter((item) => item.status === "playing")
-    .sort((a, b) => Date.parse(b.startedAt ?? b.requestedAt) - Date.parse(a.startedAt ?? a.requestedAt));
-  if (playing.length > 1) {
-    const keep = playing[0].id;
-    for (const item of queue) {
-      if (item.status === "playing" && item.id !== keep) item.status = "completed";
+  // Each group has its own stage: at most one "playing" song per group.
+  const playingByGroup = new Map<number, QueueItemRow[]>();
+  for (const item of queue) {
+    if (item.status !== "playing") continue;
+    const list = playingByGroup.get(item.groupNumber) ?? [];
+    list.push(item);
+    playingByGroup.set(item.groupNumber, list);
+  }
+  for (const list of playingByGroup.values()) {
+    if (list.length <= 1) continue;
+    list.sort((a, b) => Date.parse(b.startedAt ?? b.requestedAt) - Date.parse(a.startedAt ?? a.requestedAt));
+    const keep = list[0].id;
+    for (const item of list) {
+      if (item.id !== keep) item.status = "completed";
     }
+  }
+
+  // Legacy rows saved before queue reordering get a stable order at the end.
+  let maxOrder = 0;
+  for (const item of queue) {
+    if (item.order > maxOrder) maxOrder = item.order;
+  }
+  for (const status of ["pending", "approved"] as const) {
+    const legacy = queue
+      .filter((item) => item.status === status && item.order < 0)
+      .sort((a, b) =>
+        status === "approved"
+          ? Date.parse(a.promotedAt ?? a.requestedAt) - Date.parse(b.promotedAt ?? b.requestedAt) ||
+            Date.parse(a.requestedAt) - Date.parse(b.requestedAt)
+          : Date.parse(a.requestedAt) - Date.parse(b.requestedAt),
+      );
+    for (const item of legacy) item.order = ++maxOrder;
+  }
+  for (const item of queue) {
+    if (item.order < 0) item.order = 0;
   }
 
   const stamp = isoNow();

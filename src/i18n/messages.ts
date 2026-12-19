@@ -112,6 +112,10 @@ export const th = {
   "stage.qrOnline": "ออนไลน์ {count}",
   "stage.fullscreenFailed": "เบราว์เซอร์ไม่อนุญาตให้เต็มหน้าจอในตอนนี้",
   "stage.queueOpen": "เปิดคอนโซลคิว",
+  "stage.selectorLabel": "เวทีทั้ง 10 (กลุ่มละ 1 เวที)",
+  "stage.stageShort": "เวที {n}",
+  "stage.stageTabTitle": "เวที {n} · คิว {count} เพลง",
+  "stage.shareTitle": "แชร์ลิงก์หรือ QR ของเวที {n}",
 
   // Queue console
   "queue.kicker": "คอนโซลคุมคิว",
@@ -136,6 +140,12 @@ export const th = {
   "queue.status.rejected": "ถูกปฏิเสธ",
   "queue.videoError": "เล่นไม่ได้",
   "queue.position": "ลำดับ {n}",
+  "queue.stageTitle": "คิวของเวที {n}",
+  "queue.moveUp": "เลื่อนขึ้น",
+  "queue.moveDown": "เลื่อนลง",
+  "queue.reorderHint": "ลากแถวหรือกดลูกศรขึ้น/ลงเพื่อสลับลำดับเพลงในคิวของเวทีนี้",
+  "queue.dragHandle": "ลากเพื่อจัดลำดับ",
+  "queue.reorderDone": "จัดลำดับคิวใหม่แล้ว",
 
   // Groups & QR
   "groups.kicker": "10 กลุ่ม",
@@ -152,6 +162,13 @@ export const th = {
   "groups.localhostHint": "ตอนนี้เปิดผ่าน {host} ทำให้ QR ชี้มาเครื่องนี้ ถ้าจะให้มือถือสแกน ให้เปิดผ่านโดเมนจริงหรือ Wi-Fi ของร้าน",
   "groups.noGuests": "ยังไม่มีอุปกรณ์เชื่อมต่อ",
   "groups.linkLabel": "ลิงก์เชิญ",
+  "groups.shareTitle": "ลิงก์ส่งเพลง กลุ่ม {n}",
+  "groups.shareText": "สแกนหรือเปิดลิงก์นี้เพื่อส่งเพลงเข้าคิวของกลุ่ม {n} 🎤",
+  "groups.openStage": "เปิดเวทีของกลุ่ม {n}",
+  "share": "แชร์",
+  "shared": "แชร์ลิงก์แล้ว",
+  "shareFailed": "แชร์ไม่สำเร็จ ลองคัดลอกลิงก์แทน",
+  "installIosHint": "บน iPhone/iPad แตะปุ่มแชร์ แล้วเลือก \"เพิ่มไปที่หน้าจอโฮม\"",
 
   // Settings
   "settings.kicker": "ตั้งค่าปาร์ตี้",
@@ -407,6 +424,10 @@ export const en: Record<keyof typeof th, string> = {
   "stage.qrOnline": "{count} online",
   "stage.fullscreenFailed": "The browser blocked fullscreen right now.",
   "stage.queueOpen": "Open queue console",
+  "stage.selectorLabel": "All 10 stages (one per group)",
+  "stage.stageShort": "Stage {n}",
+  "stage.stageTabTitle": "Stage {n} · {count} queued",
+  "stage.shareTitle": "Share the link or QR for stage {n}",
 
   // Queue console
   "queue.kicker": "Queue console",
@@ -431,6 +452,12 @@ export const en: Record<keyof typeof th, string> = {
   "queue.status.rejected": "Rejected",
   "queue.videoError": "Unavailable",
   "queue.position": "Position {n}",
+  "queue.stageTitle": "Stage {n} queue",
+  "queue.moveUp": "Move up",
+  "queue.moveDown": "Move down",
+  "queue.reorderHint": "Drag a row or use the up/down arrows to reorder this stage's queue.",
+  "queue.dragHandle": "Drag to reorder",
+  "queue.reorderDone": "Queue reordered",
 
   // Groups & QR
   "groups.kicker": "10 tables",
@@ -447,6 +474,13 @@ export const en: Record<keyof typeof th, string> = {
   "groups.localhostHint": "You're on {host}, so QR codes point back to this machine. To let phones scan them, open the app via your real domain or Wi-Fi address.",
   "groups.noGuests": "No devices connected yet",
   "groups.linkLabel": "Invite link",
+  "groups.shareTitle": "Song request link for table {n}",
+  "groups.shareText": "Open this link (or scan the QR) to send songs to table {n} 🎤",
+  "groups.openStage": "Open stage for table {n}",
+  "share": "Share",
+  "shared": "Link shared",
+  "shareFailed": "Couldn't share. Try copying the link instead.",
+  "installIosHint": "On iPhone/iPad tap Share and choose \"Add to Home Screen\"",
 
   // Settings
   "settings.kicker": "Party settings",
@@ -545,7 +579,7 @@ export const en: Record<keyof typeof th, string> = {
   "join.searchCategoryInstrumental": "Instrumental",
   "join.searchCategoryCover": "Cover",
   "join.searchPlaceholderGeneral": "Search songs, artists or lyrics on YouTube...",
-  "join.searchModeHintGeneral": "Search all songs on YouTube. Use categories to filter results."
+  "join.searchModeHintGeneral": "Search all songs on YouTube. Use categories to filter results.",
   "join.checkSong": "Check song",
   "join.checking": "Checking…",
   "join.videoUnavailable": "Video not found or not available",

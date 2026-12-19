@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   BellRing,
@@ -24,6 +24,9 @@ import {
 } from "../components/YouTubePlayer";
 import { formatDuration } from "../lib/format";
 import type { QueueItemRow } from "../db/types";
+import { GROUP_COUNT } from "../db/schema";
+import { approvedItems, pendingItems, playingItem } from "../queue/engine";
+import { haptic } from "../lib/native";
 
 const VOLUME_STORAGE_KEY = "janpengkaraoke.volume";
 
@@ -40,23 +43,25 @@ function loadVolume(): number {
   return 85;
 }
 
-export function StagePage() {
+/** One independent stage (group) with its own YouTube player and queue. */
+function StagePanel({ groupNumber, active }: { groupNumber: number; active: boolean }) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const standby = searchParams.get("standby") === "1";
   const {
     state,
-    playing,
-    approved,
-    pending,
-    nearEndItemId,
+    nearEndByGroup,
     markNearEnd,
     pushToast,
     skipCurrent,
     playNext,
     handleVideoEnded,
   } = useHost();
+  const playing = useMemo(() => playingItem(state.queue, groupNumber), [state.queue, groupNumber]);
+  const approved = useMemo(() => approvedItems(state.queue, groupNumber), [state.queue, groupNumber]);
+  const pending = useMemo(() => pendingItems(state.queue, groupNumber), [state.queue, groupNumber]);
+  const nearEndItemId = nearEndByGroup[groupNumber] ?? null;
 
   const [progress, setProgress] = useState({ elapsed: 0, duration: 0 });
   const [videoError, setVideoError] = useState<{ id: string; code: number } | null>(null);
@@ -122,10 +127,11 @@ export function StagePage() {
   const nearEndActive = Boolean(playing && nearEndItemId === playing.id);
 
   return (
-    <StageView
+    <div className={active ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+      <StageView
       t={t}
       standby={standby}
-      onResume={() => navigate("/", { replace: true })}
+      onResume={() => navigate(groupNumber === 1 ? "/" : `/stage/${groupNumber}`, { replace: true })}
       playing={playing}
       approved={approved}
       pending={pending}
@@ -171,28 +177,42 @@ export function StagePage() {
       }}
       onReady={handleReady}
       onPlaybackState={handlePlaybackState}
-      onVideoEnded={handleVideoEnded}
+      onVideoEnded={() => handleVideoEnded(groupNumber)}
       onTogglePlay={() => {
         if (!playing) {
-          if (approved.length > 0) playNext();
+          if (approved.length > 0) playNext(groupNumber);
           else pushToast(t("stage.noNextToast"), "warn");
           return;
         }
         const controls = controlsRef.current;
         if (!controls) return;
+        haptic("light");
         if (isPlaying) controls.pause();
         else controls.play();
       }}
       onNext={() => {
-        if (playing) skipCurrent();
-        else if (approved.length > 0) playNext();
+        haptic("light");
+        if (playing) skipCurrent(groupNumber);
+        else if (approved.length > 0) playNext(groupNumber);
         else pushToast(t("stage.noNextToast"), "warn");
       }}
-      onMarkNearEnd={markNearEnd}
-      onNearEndToast={() => pushToast(t("stage.nearEndToast"), "warn")}
+      onMarkNearEnd={(id) => markNearEnd(id, groupNumber)}
+      onNearEndToast={() => pushToast(t("stage.nearEndToast", { n: groupNumber }), "warn")}
       remainingSeconds={remainingSeconds}
       nearEndActive={nearEndActive}
-    />
+      />
+    </div>
+  );
+}
+
+export function StagePage() {
+  const { activeGroup } = useHost();
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {Array.from({ length: GROUP_COUNT }, (_, index) => index + 1).map((groupNumber) => (
+        <StagePanel key={groupNumber} groupNumber={groupNumber} active={groupNumber === activeGroup} />
+      ))}
+    </div>
   );
 }
 
@@ -304,7 +324,7 @@ function StageView({
   const playLabel = playing ? (isPlaying ? t("stage.pause") : t("stage.play")) : t("stage.playNextTitle");
 
   return (
-    <div className="relative flex h-[calc(100dvh-57px)] min-h-[520px] flex-1 flex-col overflow-hidden bg-night-950">
+    <div className="relative flex h-[calc(100dvh-102px)] min-h-[520px] flex-1 flex-col overflow-hidden bg-night-950">
       {/* Status strip */}
       <div
         className={`relative z-20 flex h-9 shrink-0 items-center gap-2 border-b px-4 text-[12px] sm:px-5 ${

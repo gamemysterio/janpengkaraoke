@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS music_queue (
     license TEXT NOT NULL DEFAULT 'youtube',
     embeddable INTEGER NOT NULL DEFAULT 1,
     status TEXT CHECK(status IN ('pending', 'approved', 'playing', 'completed', 'rejected')) NOT NULL DEFAULT 'approved',
+    queue_order INTEGER NOT NULL DEFAULT 0,
     promoted_at DATETIME,
     started_at DATETIME,
     finished_at DATETIME,

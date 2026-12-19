@@ -2,15 +2,29 @@ import type { SearchMode, VideoInfo } from "../db/types";
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
 
-/** Accepts a bare 11-char id or a full YouTube URL (watch, youtu.be, shorts, live, embed). */
+/**
+ * Accepts a bare 11-char id, a full YouTube URL (watch, youtu.be, shorts, live,
+ * embed, v, e, music.youtube, m.youtube, nocookie) or share text containing one.
+ */
 export function parseYouTubeId(input: string): string | null {
-  const trimmed = (input ?? "").trim();
+  const trimmed = (input ?? "")
+    .trim()
+    .replace(/^[<("'\[`]+|[>)"'\]`]+$/g, "")
+    .trim();
   if (!trimmed) return null;
   if (ID_PATTERN.test(trimmed)) return trimmed;
 
+  const embedded = trimmed.match(
+    /(?:youtube\.com\/(?:watch\?(?:[^\s#]*&)?v=|shorts\/|embed\/|live\/|v\/|e\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i,
+  );
+  if (embedded && ID_PATTERN.test(embedded[1])) return embedded[1];
+
+  if (!/(?:youtube\.com|youtu\.be|youtube-nocookie\.com)/i.test(trimmed)) return null;
+  const urlText = trimmed.match(/https?:\/\/[^\s]+/i)?.[0] ?? trimmed.replace(/^\/\//, "https://");
+
   let url: URL;
   try {
-    url = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+    url = new URL(/^https?:\/\//i.test(urlText) ? urlText : `https://${urlText}`);
   } catch {
     return null;
   }
@@ -20,11 +34,9 @@ export function parseYouTubeId(input: string): string | null {
     return ID_PATTERN.test(id) ? id : null;
   }
   if (host === "youtube.com" || host === "youtube-nocookie.com") {
-    if (url.pathname === "/watch") {
-      const id = url.searchParams.get("v") ?? "";
-      return ID_PATTERN.test(id) ? id : null;
-    }
-    const match = url.pathname.match(/^\/(?:shorts|embed|live|v)\/([A-Za-z0-9_-]{11})/);
+    const fromQuery = url.searchParams.get("v") ?? url.searchParams.get("vi") ?? "";
+    if (ID_PATTERN.test(fromQuery)) return fromQuery;
+    const match = url.pathname.match(/^\/(?:shorts|embed|live|v|e)\/([A-Za-z0-9_-]{11})/);
     return match ? match[1] : null;
   }
   return null;

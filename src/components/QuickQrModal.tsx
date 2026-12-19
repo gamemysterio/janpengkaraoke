@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import QRCode from "qrcode";
-import { Copy, Download, ExternalLink, QrCode, RefreshCw, Users, X } from "lucide-react";
+import { Copy, Download, ExternalLink, QrCode, RefreshCw, Share2, Users, X } from "lucide-react";
 import { useHost } from "../host/HostContext";
 import { useI18n } from "../i18n/i18n";
 import { copyText } from "../lib/clipboard";
+import { shareLink } from "../lib/native";
 import { GROUP_COUNT } from "../db/schema";
 
 interface QuickQrModalProps {
@@ -64,6 +65,18 @@ export function QuickQrModal({ open, onClose }: QuickQrModalProps) {
 
   const handleRotate = () => {
     if (window.confirm(t("groups.rotateConfirm", { n: selected }))) rotateQr(selected);
+  };
+
+  const handleShare = async () => {
+    if (!url) return;
+    const result = await shareLink({
+      title: t("groups.shareTitle", { n: selected }),
+      text: t("groups.shareText", { n: selected }),
+      url,
+    });
+    if (result === "copied") pushToast(t("copied"), "ok");
+    else if (result === "shared") pushToast(t("shared"), "ok");
+    else if (result === "failed") pushToast(t("shareFailed"), "warn");
   };
 
   return (
@@ -143,6 +156,10 @@ export function QuickQrModal({ open, onClose }: QuickQrModalProps) {
           <button type="button" onClick={() => void handleCopy()} className="btn btn-ghost btn-sm">
             <Copy size={13} />
             {t("groups.copyLink")}
+          </button>
+          <button type="button" onClick={() => void handleShare()} className="btn btn-ghost btn-sm">
+            <Share2 size={13} />
+            {t("share")}
           </button>
           {qr ? (
             <a href={qr} download={`janpeng-karaoke-table-${selected}.png`} className="btn btn-ghost btn-sm">

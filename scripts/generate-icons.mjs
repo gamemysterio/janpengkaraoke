@@ -91,8 +91,16 @@ function iconSvg({ rounded = true, scale = 0.94 } = {}) {
 }
 
 const targets = [
+  { file: "icons/pwa-48.png", size: 48, rounded: true, scale: 0.94 },
+  { file: "icons/pwa-72.png", size: 72, rounded: true, scale: 0.94 },
+  { file: "icons/pwa-96.png", size: 96, rounded: true, scale: 0.94 },
+  { file: "icons/pwa-128.png", size: 128, rounded: true, scale: 0.94 },
+  { file: "icons/pwa-144.png", size: 144, rounded: true, scale: 0.94 },
+  { file: "icons/pwa-152.png", size: 152, rounded: true, scale: 0.94 },
   { file: "icons/pwa-192.png", size: 192, rounded: true, scale: 0.94 },
+  { file: "icons/pwa-384.png", size: 384, rounded: true, scale: 0.94 },
   { file: "icons/pwa-512.png", size: 512, rounded: true, scale: 0.94 },
+  { file: "icons/maskable-192.png", size: 192, rounded: false, scale: 0.8 },
   { file: "icons/maskable-512.png", size: 512, rounded: false, scale: 0.8 },
   { file: "apple-touch-icon.png", size: 180, rounded: false, scale: 0.86 },
 ];
@@ -111,7 +119,7 @@ console.log("icon favicon.svg");
 
 fs.writeFileSync(
   path.join(publicDir, "robots.txt"),
-  ["User-agent: *", "Allow: /$", "Allow: /join", "Disallow: /queue", "Disallow: /groups", "Disallow: /settings", "Disallow: /api/", ""].join("\n"),
+  ["User-agent: *", "Allow: /$", "Allow: /join", "Allow: /stage/", "Disallow: /queue", "Disallow: /groups", "Disallow: /settings", "Disallow: /api/", ""].join("\n"),
   "utf8",
 );
 console.log("asset robots.txt");

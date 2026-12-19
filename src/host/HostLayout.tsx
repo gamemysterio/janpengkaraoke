@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { GROUP_COUNT } from "../db/schema";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Crown,
@@ -34,7 +35,18 @@ const CONN_STYLE: Record<HostConnStatus, { box: string; label: MessageKey }> = {
 
 export function HostLayout() {
   const { t } = useI18n();
-  const { state, status, pending, toasts, dismissToast, pushToast } = useHost();
+  const {
+    state,
+    status,
+    pending,
+    toasts,
+    dismissToast,
+    pushToast,
+    activeGroup,
+    setActiveGroup,
+    groupCounts,
+    playingByGroup,
+  } = useHost();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -42,8 +54,16 @@ export function HostLayout() {
   const [connOpen, setConnOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  const isStage = location.pathname === "/";
+  const stageMatch = location.pathname.match(/^\/stage\/(\d+)\/?$/);
+  const routeStage = stageMatch ? Number(stageMatch[1]) : null;
+  const isStage = location.pathname === "/" || (routeStage !== null && routeStage >= 1 && routeStage <= GROUP_COUNT);
   const standby = isStage && new URLSearchParams(location.search).get("standby") === "1";
+
+  useEffect(() => {
+    if (routeStage !== null && routeStage >= 1 && routeStage <= GROUP_COUNT && routeStage !== activeGroup) {
+      setActiveGroup(routeStage);
+    }
+  }, [routeStage, activeGroup, setActiveGroup]);
   const connStyle = CONN_STYLE[status];
 
   useEffect(() => {
@@ -69,7 +89,7 @@ export function HostLayout() {
   };
 
   const tabs = [
-    { to: "/", label: t("nav.stage"), icon: Mic2, end: true, badge: 0 },
+    { to: activeGroup === 1 ? "/" : `/stage/${activeGroup}`, label: t("nav.stage"), icon: Mic2, end: false, badge: 0 },
     { to: "/queue", label: t("nav.queue"), icon: ListMusic, end: false, badge: pending.length },
     { to: "/groups", label: t("nav.groups"), icon: QrCode, end: false, badge: 0 },
     { to: "/settings", label: t("nav.settings"), icon: SettingsIcon, end: false, badge: 0 },
@@ -144,6 +164,59 @@ export function HostLayout() {
             </button>
           </div>
         </div>
+
+        {isStage && (
+          <div
+            className="border-t border-white/5 bg-[#0b0812]/92"
+            role="navigation"
+            aria-label={t("stage.selectorLabel")}
+          >
+            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-3 py-1.5 sm:px-5">
+              <span className="mr-1 hidden shrink-0 text-[10px] font-bold tracking-[0.14em] text-slate-500 uppercase sm:inline">
+                {t("stage.selectorLabel")}
+              </span>
+              {Array.from({ length: GROUP_COUNT }, (_, index) => index + 1).map((n) => {
+                const group = state.groups.find((row) => row.groupNumber === n);
+                const queued = groupCounts[n] ?? 0;
+                const isActive = n === activeGroup;
+                const isPlaying = Boolean(playingByGroup[n]);
+                return (
+                  <Link
+                    key={n}
+                    to={n === 1 ? "/" : `/stage/${n}`}
+                    aria-current={isActive ? "page" : undefined}
+                    title={t("stage.stageTabTitle", { n, count: queued })}
+                    className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition ${
+                      isActive
+                        ? "border-violet-400/60 bg-gradient-to-b from-[#7c3aed] to-[#5b21b6] text-white shadow-lg shadow-violet-500/20"
+                        : "border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/10 hover:text-white"
+                    }`}
+                  >
+                    <span className="tabular-nums">{t("stage.stageShort", { n })}</span>
+                    {isPlaying && (
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${isActive ? "bg-emerald-300" : "bg-emerald-400"}`}
+                        title={t("queue.status.playing")}
+                      />
+                    )}
+                    {queued > 0 && (
+                      <span
+                        className={`rounded-full px-1.5 text-[10px] leading-4 ${
+                          isActive ? "bg-white/20 text-white" : "bg-white/10 text-slate-300"
+                        }`}
+                      >
+                        {queued}
+                      </span>
+                    )}
+                    {group?.isActive && (
+                      <span className="h-1.5 w-1.5 rounded-full bg-sky-400" title={t("online")} />
+                    )}
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {!isStage && (
           <nav className="border-t border-white/5" aria-label="Main">

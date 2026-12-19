@@ -1,6 +1,7 @@
 User-agent: *
 Allow: /$
 Allow: /join
+Allow: /stage/
 Disallow: /queue
 Disallow: /groups
 Disallow: /settings

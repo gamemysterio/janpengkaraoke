@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import QRCode from "qrcode";
 import {
   Copy,
   Download,
   Info,
   ListMusic,
+  Mic2,
   QrCode,
   RefreshCw,
+  Share2,
   Wifi,
   WifiOff,
 } from "lucide-react";
@@ -14,6 +17,7 @@ import { useHost } from "./HostContext";
 import { useI18n } from "../i18n/i18n";
 import { Switch } from "../components/Switch";
 import { copyText } from "../lib/clipboard";
+import { shareLink } from "../lib/native";
 import { isLoopbackHost } from "../lib/links";
 import { GROUP_COUNT } from "../db/schema";
 
@@ -58,6 +62,17 @@ export function GroupsPage() {
     pushToast(ok ? t("copied") : url, ok ? "ok" : "info");
   };
 
+  const handleShare = async (url: string, n: number) => {
+    const result = await shareLink({
+      title: t("groups.shareTitle", { n }),
+      text: t("groups.shareText", { n }),
+      url,
+    });
+    if (result === "copied") pushToast(t("copied"), "ok");
+    else if (result === "shared") pushToast(t("shared"), "ok");
+    else if (result === "failed") pushToast(t("shareFailed"), "warn");
+  };
+
   const handleRotate = (n: number) => {
     if (window.confirm(t("groups.rotateConfirm", { n }))) rotateQr(n);
   };
@@ -99,6 +114,14 @@ export function GroupsPage() {
                 <h2 className="flex-1 font-display text-base font-semibold text-white">
                   {t("groups.groupLabel", { n })}
                 </h2>
+                <Link
+                  to={n === 1 ? "/" : `/stage/${n}`}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] font-semibold text-violet-200 transition hover:bg-violet-500/15 hover:text-white"
+                  title={t("groups.openStage", { n })}
+                >
+                  <Mic2 size={12} />
+                  {t("stage.stageShort", { n })}
+                </Link>
               </div>
 
               <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
@@ -160,6 +183,10 @@ export function GroupsPage() {
                 <button type="button" onClick={() => void handleCopy(url)} className="btn btn-ghost btn-sm">
                   <Copy size={13} />
                   {t("groups.copyLink")}
+                </button>
+                <button type="button" onClick={() => void handleShare(url, n)} className="btn btn-ghost btn-sm">
+                  <Share2 size={13} />
+                  {t("share")}
                 </button>
                 {qr ? (
                   <a href={qr} download={`janpeng-karaoke-table-${n}.png`} className="btn btn-ghost btn-sm">

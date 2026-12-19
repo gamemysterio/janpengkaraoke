@@ -59,6 +59,8 @@ export interface QueueItemRow {
   license: VideoLicense;
   embeddable: boolean;
   status: QueueStatus;
+  /** Manual queue position; reordering swaps these values inside a group + status. */
+  order: number;
   promotedAt: string | null;
   startedAt: string | null;
   finishedAt: string | null;
@@ -145,5 +147,7 @@ export interface PublicSnapshot {
   groups: PublicGroup[];
   queue: PublicQueueItem[];
   nearEndItemId: string | null;
+  /** Per-table near-end marker so each of the 10 stages warns independently. */
+  nearEndByGroup?: Record<number, string | null>;
   updatedAt: string;
 }
