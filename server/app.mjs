@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRelay } from "./relay.mjs";
 import { lookupVideo, MetadataError, VIDEO_ID_PATTERN } from "./metadata.mjs";
+import { normalizeSearchMode, normalizeSearchQuery, searchYouTube, SEARCH_QUERY_MAX, SearchError } from "./search.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_STATIC_DIR = path.resolve(__dirname, "..", "dist");
@@ -50,6 +51,30 @@ export function createAppServer({
         return;
       }
       res.status(502).json({ ok: false, error: "METADATA_UNAVAILABLE" });
+    }
+  });
+
+  app.get("/api/yt-search", async (req, res) => {
+    const query = normalizeSearchQuery(req.query.q);
+    if (!query || query.length > SEARCH_QUERY_MAX) {
+      res.status(400).json({ ok: false, error: "SEARCH_QUERY_INVALID" });
+      return;
+    }
+    const mode = normalizeSearchMode(req.query.mode);
+    if (!mode) {
+      res.status(400).json({ ok: false, error: "SEARCH_MODE_INVALID" });
+      return;
+    }
+    try {
+      const { results } = await searchYouTube(query, mode);
+      res.json({ ok: true, query, mode, results });
+    } catch (error) {
+      if (error instanceof SearchError) {
+        const status = error.code === "SEARCH_QUERY_INVALID" || error.code === "SEARCH_MODE_INVALID" ? 400 : 502;
+        res.status(status).json({ ok: false, error: error.code });
+        return;
+      }
+      res.status(502).json({ ok: false, error: "SEARCH_UNAVAILABLE" });
     }
   });
 

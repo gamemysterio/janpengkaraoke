@@ -1,4 +1,4 @@
-import type { VideoInfo } from "../db/types";
+import type { SearchMode, VideoInfo } from "../db/types";
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
 
@@ -91,4 +91,81 @@ export async function lookupVideoInfo(input: string): Promise<LookupResult> {
       embeddable: data.status?.embeddable !== false,
     },
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* YouTube song search (through our own /api/yt-search relay)          */
+/* ------------------------------------------------------------------ */
+
+export interface YouTubeSearchResult {
+  videoId: string;
+  title: string;
+  channelName: string;
+  durationSeconds: number;
+  durationText: string;
+  thumbnailUrl: string;
+}
+
+export type SearchCode = "QUERY_TOO_SHORT" | "SEARCH_UNAVAILABLE" | "ABORTED";
+
+export type SearchResult = { ok: true; results: YouTubeSearchResult[] } | { ok: false; code: SearchCode };
+
+interface SearchResponse {
+  ok?: boolean;
+  results?: Array<Partial<YouTubeSearchResult>>;
+}
+
+const SEARCH_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
+
+/** Searches all of YouTube, or only karaoke versions when mode is "karaoke". */
+export async function searchYouTubeVideos(
+  rawQuery: string,
+  mode: SearchMode,
+  signal?: AbortSignal,
+): Promise<SearchResult> {
+  const query = rawQuery.replace(/\s+/g, " ").trim();
+  if (!query) return { ok: false, code: "QUERY_TOO_SHORT" };
+
+  let response: Response;
+  try {
+    response = await fetch(`/api/yt-search?q=${encodeURIComponent(query)}&mode=${encodeURIComponent(mode)}`, {
+      headers: { accept: "application/json" },
+      signal,
+    });
+  } catch {
+    return { ok: false, code: signal?.aborted ? "ABORTED" : "SEARCH_UNAVAILABLE" };
+  }
+  if (!response.ok) return { ok: false, code: "SEARCH_UNAVAILABLE" };
+
+  let data: SearchResponse | null = null;
+  try {
+    data = (await response.json()) as SearchResponse;
+  } catch {
+    return { ok: false, code: "SEARCH_UNAVAILABLE" };
+  }
+  if (!data || data.ok !== true || !Array.isArray(data.results)) {
+    return { ok: false, code: "SEARCH_UNAVAILABLE" };
+  }
+
+  const results: YouTubeSearchResult[] = [];
+  for (const row of data.results) {
+    if (!row || typeof row.videoId !== "string" || !SEARCH_ID_PATTERN.test(row.videoId)) continue;
+    const title = typeof row.title === "string" ? row.title.trim() : "";
+    if (!title) continue;
+    const seconds = Number(row.durationSeconds);
+    const durationSeconds = Number.isFinite(seconds) ? Math.max(0, Math.round(seconds)) : 0;
+    const durationText = typeof row.durationText === "string" ? row.durationText.trim() : "";
+    results.push({
+      videoId: row.videoId,
+      title,
+      channelName: typeof row.channelName === "string" ? row.channelName.trim() : "",
+      durationSeconds,
+      durationText,
+      thumbnailUrl:
+        typeof row.thumbnailUrl === "string" && row.thumbnailUrl.startsWith("https://")
+          ? row.thumbnailUrl
+          : `https://i.ytimg.com/vi/${row.videoId}/mqdefault.jpg`,
+    });
+  }
+  return { ok: true, results };
 }

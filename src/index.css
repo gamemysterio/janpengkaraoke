@@ -139,6 +139,10 @@
     @apply bg-white/5 text-slate-400;
   }
 
+  .chip-orange {
+    @apply bg-orange-400/15 text-orange-200;
+  }
+
   .no-scrollbar {
     scrollbar-width: none;
   }
@@ -162,6 +166,72 @@
 
   .topbar-icon-btn-active {
     @apply border-violet-400/50 bg-violet-500/20 text-violet-100;
+  }
+
+  /* ---- Guest song search (image-2.png style) ---- */
+  .karaoke-mode-btn {
+    @apply inline-flex h-[52px] w-[64px] shrink-0 flex-col items-center justify-center gap-1 rounded-2xl px-1 text-[10px] leading-none font-bold transition duration-150 select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/70 active:scale-[0.97];
+  }
+
+  .karaoke-mode-btn-active {
+    color: #3b1708;
+    background: linear-gradient(135deg, #ffc08f 0%, #ff9770 100%);
+    box-shadow:
+      0 10px 24px rgba(255, 158, 112, 0.28),
+      inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  }
+
+  .karaoke-mode-btn-idle {
+    @apply border border-white/10 bg-white/[0.04] text-slate-300 hover:border-orange-300/40 hover:bg-orange-300/10 hover:text-orange-100;
+  }
+
+  .karaoke-search-input {
+    @apply h-[52px] min-w-0 flex-1 rounded-2xl border border-white/10 px-3.5 text-[13px] text-white outline-none transition placeholder:text-slate-400 sm:px-4 sm:text-sm;
+    -webkit-appearance: none;
+    appearance: none;
+    background-color: #120f1c;
+  }
+
+  .karaoke-search-input:focus {
+    border-color: rgba(167, 139, 250, 0.65);
+    box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.18);
+  }
+
+  .karaoke-search-input::-webkit-search-cancel-button,
+  .karaoke-search-input::-webkit-search-decoration {
+    -webkit-appearance: none;
+    display: none;
+  }
+
+  .karaoke-tool-btn {
+    @apply inline-grid h-[52px] w-[46px] shrink-0 place-items-center rounded-2xl border border-white/10 bg-white/[0.04] text-slate-300 transition hover:border-brand-400/40 hover:bg-brand-500/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/70 active:scale-[0.97];
+  }
+
+  .karaoke-tool-btn-active {
+    @apply border-brand-400/50 bg-brand-500/20 text-violet-100;
+  }
+
+  .karaoke-search-submit {
+    @apply inline-grid h-[52px] w-[46px] shrink-0 place-items-center rounded-2xl transition hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300/80 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-45 disabled:active:scale-100;
+    color: #1d123d;
+    background: linear-gradient(160deg, #d6c9ff 0%, #a78bfa 100%);
+    box-shadow:
+      0 10px 22px rgba(139, 92, 246, 0.3),
+      inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  }
+
+  .song-search-results {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(139, 92, 246, 0.45) transparent;
+  }
+
+  .song-search-results::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  .song-search-results::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: rgba(139, 92, 246, 0.4);
   }
 }
 

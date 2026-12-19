@@ -7,6 +7,7 @@ import type {
   Language,
   QueueItemRow,
   QueueStatus,
+  SearchMode,
   SystemLogRow,
 } from "./types";
 import { isoNow, randomId, randomToken } from "../lib/random";
@@ -14,6 +15,7 @@ import { isoNow, randomId, randomToken } from "../lib/random";
 export const HOST_STORAGE_KEY = "janpengkaraoke.host.v1";
 export const GUEST_STORAGE_KEY = "janpengkaraoke.guest.v1";
 export const LANGUAGE_STORAGE_KEY = "janpengkaraoke.lang";
+export const SEARCH_HISTORY_STORAGE_KEY = "janpengkaraoke.searchHistory.v1";
 
 const STATUSES: QueueStatus[] = ["pending", "approved", "playing", "completed", "rejected"];
 
@@ -242,6 +244,52 @@ export function loadLanguage(): Language {
 export function saveLanguage(language: Language): void {
   try {
     if (typeof window !== "undefined") window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+  } catch {
+    /* ignore */
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Guest search history (per browser)                                  */
+/* ------------------------------------------------------------------ */
+
+export interface SearchHistoryEntry {
+  query: string;
+  mode: SearchMode;
+}
+
+export function loadSearchHistory(): SearchHistoryEntry[] {
+  try {
+    if (typeof window !== "undefined") {
+      const raw = window.localStorage.getItem(SEARCH_HISTORY_STORAGE_KEY);
+      if (raw) {
+        const parsed: unknown = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          const entries: SearchHistoryEntry[] = [];
+          for (const item of parsed) {
+            if (!isDict(item)) continue;
+            const query = typeof item.query === "string" ? item.query.trim().slice(0, 80) : "";
+            const mode: SearchMode = item.mode === "karaoke" ? "karaoke" : "normal";
+            if (!query) continue;
+            if (entries.some((entry) => entry.mode === mode && entry.query.toLowerCase() === query.toLowerCase())) continue;
+            entries.push({ query, mode });
+            if (entries.length >= 6) break;
+          }
+          return entries;
+        }
+      }
+    }
+  } catch {
+    /* storage blocked: start with an empty history */
+  }
+  return [];
+}
+
+export function saveSearchHistory(entries: SearchHistoryEntry[]): void {
+  try {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(SEARCH_HISTORY_STORAGE_KEY, JSON.stringify(entries.slice(0, 6)));
+    }
   } catch {
     /* ignore */
   }

@@ -4,6 +4,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocket } from "ws";
 import { createAppServer } from "../server/app.mjs";
+import {
+  buildSearchQuery,
+  extractVideoResults,
+  isKaraokeCandidate,
+  normalizeSearchMode,
+  normalizeSearchQuery,
+  parseSearchHtml,
+} from "../server/search.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MISSING_DIST = path.join(__dirname, "no-such-dist");
@@ -268,4 +276,85 @@ test("http: health, metadata validation and JSON 404 for unknown api routes", as
   const missingApi = await fetch(`${env.base}/api/does-not-exist`);
   assert.equal(missingApi.status, 404);
   assert.deepEqual(await missingApi.json(), { ok: false, error: "NOT_FOUND" });
+});
+
+test("http: search endpoint validates query and mode before calling YouTube", async (t) => {
+  const env = await startServer(t);
+
+  const empty = await fetch(`${env.base}/api/yt-search?q=%20%20&mode=normal`);
+  assert.equal(empty.status, 400);
+  assert.deepEqual(await empty.json(), { ok: false, error: "SEARCH_QUERY_INVALID" });
+
+  const tooLong = await fetch(`${env.base}/api/yt-search?q=${"a".repeat(81)}`);
+  assert.equal(tooLong.status, 400);
+  assert.deepEqual(await tooLong.json(), { ok: false, error: "SEARCH_QUERY_INVALID" });
+
+  const badMode = await fetch(`${env.base}/api/yt-search?q=funk&mode=remix`);
+  assert.equal(badMode.status, 400);
+  assert.deepEqual(await badMode.json(), { ok: false, error: "SEARCH_MODE_INVALID" });
+});
+
+test("search: query normalisation, karaoke detection and result extraction", () => {
+  assert.equal(normalizeSearchQuery("  Uptown   Funk  "), "Uptown Funk");
+  assert.equal(normalizeSearchMode("karaoke"), "karaoke");
+  assert.equal(normalizeSearchMode("NORMAL"), "normal");
+  assert.equal(normalizeSearchMode(undefined), "normal");
+  assert.equal(normalizeSearchMode("remix"), null);
+  assert.equal(buildSearchQuery("คิดถึง", "karaoke"), "คิดถึง karaoke");
+  assert.equal(buildSearchQuery("คิดถึง", "normal"), "คิดถึง");
+
+  assert.equal(isKaraokeCandidate({ title: "Uptown Funk (Karaoke Version)", channelName: "KaraFun" }), true);
+  assert.equal(isKaraokeCandidate({ title: "คิดถึง - หรั่ง ร็อคเคสตร้า", channelName: "RS KARAOKE" }), true);
+  assert.equal(isKaraokeCandidate({ title: "คาราโอเกะ คิดถึง", channelName: "GMM" }), true);
+  assert.equal(isKaraokeCandidate({ title: "Mark Ronson - Uptown Funk (Official Video)", channelName: "Mark Ronson" }), false);
+
+  const sample = {
+    contents: {
+      twoColumnSearchResultsRenderer: {
+        primaryContents: {
+          sectionListRenderer: {
+            contents: [
+              {
+                itemSectionRenderer: {
+                  contents: [
+                    {
+                      videoRenderer: {
+                        videoId: "OPf0YbXqDm0",
+                        title: { runs: [{ text: "Mark Ronson - Uptown Funk " }, { text: "(Official Video)" }] },
+                        ownerText: { runs: [{ text: "Mark Ronson" }] },
+                        lengthText: { simpleText: "4:31" },
+                      },
+                    },
+                    { videoRenderer: { videoId: "short", title: { simpleText: "bad id" }, lengthText: { simpleText: "3:00" } } },
+                    { videoRenderer: { videoId: "W8FUmkw3a4U", title: { simpleText: "No duration" } } },
+                    {
+                      videoRenderer: {
+                        videoId: "OPf0YbXqDm0",
+                        title: { simpleText: "Duplicate" },
+                        lengthText: { simpleText: "4:31" },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      },
+    },
+  };
+  assert.deepEqual(extractVideoResults(sample), [
+    {
+      videoId: "OPf0YbXqDm0",
+      title: "Mark Ronson - Uptown Funk (Official Video)",
+      channelName: "Mark Ronson",
+      durationText: "4:31",
+      durationSeconds: 271,
+      thumbnailUrl: "https://i.ytimg.com/vi/OPf0YbXqDm0/mqdefault.jpg",
+    },
+  ]);
+
+  const html = `<script>var ytInitialData = ${JSON.stringify(sample)};</script>`;
+  assert.equal(parseSearchHtml(html).length, 1);
+  assert.deepEqual(parseSearchHtml("<html>no data</html>"), []);
 });

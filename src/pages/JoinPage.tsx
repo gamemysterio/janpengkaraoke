@@ -45,6 +45,7 @@ import { lookupVideoInfo, parseYouTubeId, type LookupCode } from "../lib/youtube
 import { formatDuration } from "../lib/format";
 import { LanguageToggle } from "../components/LanguageToggle";
 import { InstallButton } from "../components/InstallButton";
+import { SongSearch } from "../components/SongSearch";
 
 const HOST_ID_PATTERN = /^[A-Za-z0-9_-]{4,64}$/;
 const QR_TOKEN_PATTERN = /^[A-Za-z0-9_-]{4,64}$/;
@@ -188,6 +189,8 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
   const [link, setLink] = useState("");
   const [lookup, setLookup] = useState<LookupState>({ status: "idle" });
   const checkSeq = useRef(0);
+  const [searchResetKey, setSearchResetKey] = useState(0);
+  const [pickingSearchId, setPickingSearchId] = useState<string | null>(null);
 
   const [notice, setNotice] = useState<GuestNotice | null>(null);
   const pushNotice = useCallback((text: string, tone: NoticeTone) => {
@@ -301,6 +304,7 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
       checkSeq.current += 1;
       setLookup({ status: "idle" });
       setLink("");
+      setSearchResetKey((value) => value + 1);
     } else if (data.reason === "GROUP_DISABLED" || data.reason === "INVALID_QR") {
       // Leave the preview on screen so the guest can retry once the host fixes it.
     }
@@ -350,11 +354,7 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
   };
 
   // ---- Song lookup -----------------------------------------------------
-  const handleCheck = async (event: FormEvent) => {
-    event.preventDefault();
-    if (lookup.status === "loading" || sending) return;
-    const value = link.trim();
-    if (!value) return;
+  const runLookup = async (value: string): Promise<void> => {
     if (!parseYouTubeId(value)) {
       setLookup({ status: "error", code: "INVALID_LINK" });
       return;
@@ -366,6 +366,26 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
     if (seq !== checkSeq.current) return;
     if (result.ok) setLookup({ status: "ready", video: result.video });
     else setLookup({ status: "error", code: result.code });
+  };
+
+  const handleCheck = async (event: FormEvent) => {
+    event.preventDefault();
+    if (lookup.status === "loading" || sending) return;
+    const value = link.trim();
+    if (!value) return;
+    await runLookup(value);
+  };
+
+  /** A row in the YouTube search results was tapped: check it, then show the preview card. */
+  const handlePickSearchResult = async (videoId: string) => {
+    if (lookup.status === "loading" || sending || pickingSearchId) return;
+    setPickingSearchId(videoId);
+    setLink(videoId);
+    try {
+      await runLookup(videoId);
+    } finally {
+      setPickingSearchId(null);
+    }
   };
 
   const changeVideo = () => {
@@ -622,6 +642,14 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
                 </div>
               </div>
 
+              <div className={lookup.status === "ready" ? "hidden" : undefined}>
+                <SongSearch
+                  resetKey={searchResetKey}
+                  pickingId={pickingSearchId}
+                  onPick={(videoId) => void handlePickSearchResult(videoId)}
+                />
+              </div>
+
               {lookup.status === "ready" ? (
                 <div className="animate-fade-up space-y-3.5">
                   <div className="overflow-hidden rounded-2xl border border-white/10 bg-night-950/50">
@@ -697,7 +725,11 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
                   </div>
                 </div>
               ) : (
-                <form onSubmit={(event) => void handleCheck(event)} className="space-y-3" noValidate>
+                <form onSubmit={(event) => void handleCheck(event)} className="mt-4 space-y-3 border-t border-white/10 pt-4" noValidate>
+                  <p className="flex items-center gap-2 text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
+                    <Link2 size={13} />
+                    {t("join.searchOrPaste")}
+                  </p>
                   <div>
                     <label htmlFor="yt-link" className="sr-only">
                       {t("join.requestTitle")}

@@ -1,5 +1,8 @@
 export type Language = "th" | "en";
 
+/** Guest search mode: everything on YouTube, or karaoke/instrumental versions only. */
+export type SearchMode = "normal" | "karaoke";
+
 export type VideoLicense = "youtube" | "creativeCommon";
 
 export type QueueStatus = "pending" | "approved" | "playing" | "completed" | "rejected";
