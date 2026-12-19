@@ -1,120 +1,347 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   BellRing,
-  Info,
   ListMusic,
-  Mic2,
+  MoonStar,
+  Music2,
+  Pause,
   Play,
-  Radio,
+  Power,
+  ShieldAlert,
   SkipForward,
+  Sparkles,
   TriangleAlert,
-  Users,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
-import { useI18n } from "../i18n/i18n";
+import { useI18n, type Translate } from "../i18n/i18n";
 import { useHost } from "./HostContext";
-import { YouTubePlayer } from "../components/YouTubePlayer";
+import {
+  YouTubePlayer,
+  type PlayerControls,
+  type PlayerPlaybackState,
+} from "../components/YouTubePlayer";
 import { formatDuration } from "../lib/format";
+import type { QueueItemRow } from "../db/types";
 
-const EQ_DELAYS = ["0ms", "140ms", "280ms", "90ms", "210ms"];
+const VOLUME_STORAGE_KEY = "janpengkaraoke.volume";
+
+function loadVolume(): number {
+  try {
+    const raw = window.localStorage.getItem(VOLUME_STORAGE_KEY);
+    if (raw !== null) {
+      const value = Number(raw);
+      if (Number.isFinite(value)) return Math.min(100, Math.max(0, Math.round(value)));
+    }
+  } catch {
+    /* storage blocked: use the default */
+  }
+  return 85;
+}
 
 export function StagePage() {
   const { t } = useI18n();
-  const { state, playing, approved, nearEndItemId, markNearEnd, pushToast, skipCurrent, playNext, handleVideoEnded } =
-    useHost();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const standby = searchParams.get("standby") === "1";
+  const {
+    state,
+    playing,
+    approved,
+    pending,
+    nearEndItemId,
+    markNearEnd,
+    pushToast,
+    skipCurrent,
+    playNext,
+    handleVideoEnded,
+  } = useHost();
 
   const [progress, setProgress] = useState({ elapsed: 0, duration: 0 });
   const [videoError, setVideoError] = useState<{ id: string; code: number } | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [volume, setVolume] = useState(() => loadVolume());
+  const [muted, setMuted] = useState(false);
+
+  const controlsRef = useRef<PlayerControls | null>(null);
+  const volumeRef = useRef(volume);
+  const mutedRef = useRef(muted);
+  const standbyRef = useRef(standby);
+  const wasStandbyRef = useRef(standby);
+  volumeRef.current = volume;
+  mutedRef.current = muted;
+  standbyRef.current = standby;
 
   const playingId = playing?.id ?? null;
+
   useEffect(() => {
     setProgress({ elapsed: 0, duration: 0 });
     setVideoError(null);
+    setIsPlaying(false);
+    controlsRef.current = null;
   }, [playingId]);
 
-  const notifyBeforeEndSec = state.profile.settings.notifyBeforeEndSec;
-  const activeError = playing && videoError?.id === playing.id ? videoError : null;
+  const handleReady = useCallback((controls: PlayerControls) => {
+    controlsRef.current = controls;
+    controls.setVolume(volumeRef.current);
+    if (mutedRef.current) controls.mute();
+    else controls.unMute();
+    if (standbyRef.current) controls.pause();
+  }, []);
+
+  const handlePlaybackState = useCallback((next: PlayerPlaybackState) => {
+    setIsPlaying(next === "playing");
+  }, []);
+
+  const handleProgress = useCallback((elapsed: number, duration: number) => {
+    const safeElapsed = Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0;
+    const safeDuration = Number.isFinite(duration) ? Math.max(0, duration) : 0;
+    setProgress((previous) => {
+      if (Math.abs(previous.elapsed - safeElapsed) < 0.2 && previous.duration === safeDuration) {
+        return previous;
+      }
+      return { elapsed: safeElapsed, duration: safeDuration };
+    });
+  }, []);
 
   useEffect(() => {
-    if (!playing || activeError || notifyBeforeEndSec <= 0 || progress.duration <= 0) return;
-    const remaining = progress.duration - progress.elapsed;
-    if (remaining > 0 && remaining <= notifyBeforeEndSec && nearEndItemId !== playing.id) {
-      markNearEnd(playing.id);
-      pushToast(t("stage.nearEndToast"), "warn");
-    }
-  }, [playing, activeError, notifyBeforeEndSec, progress, nearEndItemId, markNearEnd, pushToast, t]);
+    const was = wasStandbyRef.current;
+    wasStandbyRef.current = standby;
+    const controls = controlsRef.current;
+    if (!controls) return;
+    if (standby) controls.pause();
+    else if (was && playing) controls.play();
+  }, [standby, playing]);
 
-  const percent =
-    progress.duration > 0 ? Math.min(100, Math.max(0, (progress.elapsed / progress.duration) * 100)) : 0;
+  const activeError = playing && videoError?.id === playing.id ? videoError : null;
+  const remainingSeconds = Math.max(
+    0,
+    Math.ceil((progress.duration || playing?.durationSeconds || 0) - progress.elapsed),
+  );
   const nearEndActive = Boolean(playing && nearEndItemId === playing.id);
-  const remainingSeconds = Math.max(0, Math.ceil((progress.duration || 0) - progress.elapsed));
-  const upNext = approved.slice(0, 6);
 
   return (
-    <div className="animate-fade-up">
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="mb-1.5 inline-flex items-center gap-1.5 text-xs font-bold tracking-[0.18em] text-brand-300 uppercase">
-            <Radio size={14} />
-            {t("stage.kicker")}
-          </p>
-          <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">
-            {state.profile.hostName}
-          </h1>
-        </div>
-        <span className="chip chip-muted">
-          <ListMusic size={12} />
-          {t("stage.queuedCount", { count: approved.length })}
-        </span>
+    <StageView
+      t={t}
+      standby={standby}
+      onResume={() => navigate("/", { replace: true })}
+      playing={playing}
+      approved={approved}
+      pending={pending}
+      nearEndItemId={nearEndItemId}
+      notifyBeforeEndSec={state.profile.settings.notifyBeforeEndSec}
+      progress={progress}
+      onProgress={handleProgress}
+      onSeek={(seconds) => {
+        setProgress((previous) => ({ ...previous, elapsed: seconds }));
+        controlsRef.current?.seekTo(seconds);
+      }}
+      activeError={activeError}
+      onError={(code) => {
+        if (playing) setVideoError({ id: playing.id, code });
+      }}
+      isPlaying={isPlaying}
+      volume={volume}
+      muted={muted}
+      onVolumeChange={(next) => {
+        const value = Math.min(100, Math.max(0, Math.round(next)));
+        setVolume(value);
+        volumeRef.current = value;
+        try {
+          window.localStorage.setItem(VOLUME_STORAGE_KEY, String(value));
+        } catch {
+          /* ignore */
+        }
+        controlsRef.current?.setVolume(value);
+        if (muted && value > 0) {
+          setMuted(false);
+          mutedRef.current = false;
+          controlsRef.current?.unMute();
+        }
+      }}
+      onToggleMute={() => {
+        setMuted((previous) => {
+          const next = !previous;
+          mutedRef.current = next;
+          if (next) controlsRef.current?.mute();
+          else controlsRef.current?.unMute();
+          return next;
+        });
+      }}
+      onReady={handleReady}
+      onPlaybackState={handlePlaybackState}
+      onVideoEnded={handleVideoEnded}
+      onTogglePlay={() => {
+        if (!playing) {
+          if (approved.length > 0) playNext();
+          else pushToast(t("stage.noNextToast"), "warn");
+          return;
+        }
+        const controls = controlsRef.current;
+        if (!controls) return;
+        if (isPlaying) controls.pause();
+        else controls.play();
+      }}
+      onNext={() => {
+        if (playing) skipCurrent();
+        else if (approved.length > 0) playNext();
+        else pushToast(t("stage.noNextToast"), "warn");
+      }}
+      onMarkNearEnd={markNearEnd}
+      onNearEndToast={() => pushToast(t("stage.nearEndToast"), "warn")}
+      remainingSeconds={remainingSeconds}
+      nearEndActive={nearEndActive}
+    />
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Presentational stage screen                                         */
+/* ------------------------------------------------------------------ */
+
+interface StageViewProps {
+  t: Translate;
+  standby: boolean;
+  onResume: () => void;
+  playing: QueueItemRow | null;
+  approved: QueueItemRow[];
+  pending: QueueItemRow[];
+  nearEndItemId: string | null;
+  notifyBeforeEndSec: number;
+  progress: { elapsed: number; duration: number };
+  onProgress: (elapsed: number, duration: number) => void;
+  onSeek: (seconds: number) => void;
+  activeError: { id: string; code: number } | null;
+  onError: (code: number) => void;
+  isPlaying: boolean;
+  volume: number;
+  muted: boolean;
+  onVolumeChange: (value: number) => void;
+  onToggleMute: () => void;
+  onReady: (controls: PlayerControls) => void;
+  onPlaybackState: (state: PlayerPlaybackState) => void;
+  onVideoEnded: () => void;
+  onTogglePlay: () => void;
+  onNext: () => void;
+  onMarkNearEnd: (id: string) => void;
+  onNearEndToast: () => void;
+  remainingSeconds: number;
+  nearEndActive: boolean;
+}
+
+function StageView({
+  t,
+  standby,
+  onResume,
+  playing,
+  approved,
+  pending,
+  nearEndItemId,
+  notifyBeforeEndSec,
+  progress,
+  onProgress,
+  onSeek,
+  activeError,
+  onError,
+  isPlaying,
+  volume,
+  muted,
+  onVolumeChange,
+  onToggleMute,
+  onReady,
+  onPlaybackState,
+  onVideoEnded,
+  onTogglePlay,
+  onNext,
+  onMarkNearEnd,
+  onNearEndToast,
+  remainingSeconds,
+  nearEndActive,
+}: StageViewProps) {
+  useEffect(() => {
+    if (!playing || activeError) return;
+    if (notifyBeforeEndSec <= 0 || progress.duration <= 0) return;
+    const remaining = progress.duration - progress.elapsed;
+    if (remaining > 0 && remaining <= notifyBeforeEndSec && nearEndItemId !== playing.id) {
+      onMarkNearEnd(playing.id);
+      onNearEndToast();
+    }
+  }, [
+    playing,
+    activeError,
+    notifyBeforeEndSec,
+    progress,
+    nearEndItemId,
+    onMarkNearEnd,
+    onNearEndToast,
+  ]);
+
+  const duration = progress.duration || playing?.durationSeconds || 0;
+  const elapsed = Math.min(progress.elapsed || 0, duration || progress.elapsed || 0);
+  const percent = duration > 0 ? Math.min(100, Math.max(0, (elapsed / duration) * 100)) : 0;
+  const volumeLevel = muted ? 0 : volume;
+  const showMuted = muted || volume === 0;
+
+  const statusText =
+    nearEndActive && playing
+      ? t("stage.nearEndBanner", { sec: remainingSeconds })
+      : playing
+        ? t("stage.statusPlaying", { title: playing.songTitle, name: playing.clientName, n: playing.groupNumber })
+        : t("stage.statusIdle");
+
+  const footerText = playing
+    ? approved[0]
+      ? t("stage.footerNext", { title: approved[0].songTitle, n: approved[0].groupNumber, name: approved[0].clientName })
+      : t("stage.footerIdle")
+    : approved.length > 0
+      ? t("stage.footerQueued", { count: approved.length })
+      : pending.length > 0
+        ? t("stage.footerPending", { count: pending.length })
+        : t("stage.footerIdle");
+
+  const nextLabel = playing ? t("stage.skipTitle") : t("stage.playNextTitle");
+  const playLabel = playing ? (isPlaying ? t("stage.pause") : t("stage.play")) : t("stage.playNextTitle");
+
+  return (
+    <div className="relative flex h-[calc(100dvh-57px)] min-h-[520px] flex-1 flex-col overflow-hidden bg-night-950">
+      {/* Status strip */}
+      <div
+        className={`relative z-20 flex h-9 shrink-0 items-center gap-2 border-b px-4 text-[12px] sm:px-5 ${
+          nearEndActive
+            ? "animate-soft-pulse border-amber-400/30 bg-amber-400/10 font-semibold text-amber-100"
+            : "border-white/5 bg-[#0b0812]/92 text-slate-300"
+        }`}
+      >
+        {nearEndActive ? (
+          <BellRing size={14} className="shrink-0 text-amber-300" />
+        ) : (
+          <Music2 size={14} className="shrink-0 text-violet-400" />
+        )}
+        <p className="truncate">{statusText}</p>
+        {playing && (
+          <span className="ml-auto hidden shrink-0 items-center gap-1.5 text-[11px] text-slate-400 sm:flex">
+            <span className="h-1.5 w-1.5 rounded-full bg-violet-400" />
+            {t("stage.table", { n: playing.groupNumber })} · {playing.clientName}
+          </span>
+        )}
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <section className="min-w-0">
-          <div className="relative aspect-video w-full overflow-hidden rounded-3xl bg-black ring-1 ring-white/10 shadow-2xl shadow-brand-500/10">
-            {playing && (
-              <YouTubePlayer
-                key={playing.id}
-                videoId={playing.youtubeVideoId}
-                onEnded={handleVideoEnded}
-                onError={(code) => setVideoError({ id: playing.id, code })}
-                onProgress={(elapsed, duration) => {
-                  const safeElapsed = Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0;
-                  const safeDuration = Number.isFinite(duration) ? Math.max(0, duration) : 0;
-                  setProgress((previous) => {
-                    if (Math.abs(previous.elapsed - safeElapsed) < 0.2 && previous.duration === safeDuration) {
-                      return previous;
-                    }
-                    return { elapsed: safeElapsed, duration: safeDuration };
-                  });
-                }}
-              />
-            )}
-
-            {!playing && (
-              <div className="absolute inset-0 grid place-items-center bg-[radial-gradient(circle_at_28%_18%,rgba(255,61,139,0.38),transparent_55%),radial-gradient(circle_at_82%_72%,rgba(88,225,255,0.22),transparent_52%),linear-gradient(160deg,#171027,#0b0814)] px-6 text-center">
-                <div className="max-w-md">
-                  <div className="mb-5 flex h-12 items-end justify-center gap-1.5" aria-hidden="true">
-                    {EQ_DELAYS.map((delay, index) => (
-                      <span
-                        key={delay}
-                        className="eq-bar w-2 rounded-full bg-gradient-to-t from-brand-500 via-brand-400 to-gold-300"
-                        style={{ height: `${24 + (index % 3) * 12}px`, animationDelay: delay }}
-                      />
-                    ))}
-                  </div>
-                  <h2 className="font-display text-2xl font-semibold text-white sm:text-3xl">{t("stage.emptyTitle")}</h2>
-                  <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-slate-300">{t("stage.emptyDesc")}</p>
-                  {approved.length > 0 && (
-                    <button type="button" onClick={playNext} className="btn btn-primary mt-6 px-5 py-2.5">
-                      <Play size={17} fill="currentColor" />
-                      {t("stage.playNext")}
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {playing && activeError && (
-              <div className="absolute inset-0 z-10 grid place-items-center bg-night-950 px-6 text-center">
+      {/* Stage viewport */}
+      <section className="relative min-h-[340px] flex-1 overflow-hidden bg-black">
+        {playing ? (
+          <>
+            <YouTubePlayer
+              key={playing.id}
+              videoId={playing.youtubeVideoId}
+              onReady={onReady}
+              onEnded={onVideoEnded}
+              onError={onError}
+              onProgress={onProgress}
+              onPlaybackState={onPlaybackState}
+            />
+            {activeError && (
+              <div className="absolute inset-0 z-20 grid place-items-center bg-night-950/95 px-6 text-center backdrop-blur-sm">
                 <div className="max-w-md">
                   <div className="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-2xl bg-rose-500/15 text-rose-300">
                     <TriangleAlert size={24} />
@@ -123,122 +350,220 @@ export function StagePage() {
                     {t("stage.videoError", { code: activeError.code })}
                   </h3>
                   <p className="mt-2 text-sm leading-relaxed text-slate-400">{t("stage.videoErrorHelp")}</p>
-                  <button type="button" onClick={skipCurrent} className="btn btn-primary mt-5">
+                  <button type="button" onClick={onNext} className="btn btn-primary mt-5">
                     <SkipForward size={16} />
                     {t("stage.skip")}
                   </button>
                 </div>
               </div>
             )}
-          </div>
-
-          {playing && (
-            <div className="glass mt-4 rounded-3xl p-4 sm:p-5">
-              <div className="flex flex-wrap items-start gap-3">
-                <div className="min-w-0 flex-1">
-                  <p className="flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-brand-300 uppercase">
-                    <Mic2 size={13} />
-                    {t("stage.nowSinging")}
-                  </p>
-                  <h2 className="mt-1 line-clamp-2 font-display text-xl leading-snug font-semibold text-white sm:text-2xl">
-                    {playing.songTitle}
-                  </h2>
-                  {playing.artistName && (
-                    <p className="mt-0.5 line-clamp-1 text-sm text-slate-400">{playing.artistName}</p>
-                  )}
-                  <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    <span className="chip chip-gold">
-                      <Users size={12} />
-                      {t("stage.table", { n: playing.groupNumber })}
+          </>
+        ) : (
+          <>
+            <div
+              className="absolute inset-0 bg-cover bg-center"
+              style={{ backgroundImage: "url('/stage-backdrop.svg')" }}
+              aria-hidden="true"
+            />
+            <div
+              className="absolute inset-0 bg-[linear-gradient(to_bottom,rgba(7,5,12,0.55),rgba(7,5,12,0.28)_38%,rgba(7,5,12,0.86))]"
+              aria-hidden="true"
+            />
+            <div className="absolute inset-0 z-10 overflow-y-auto">
+              <div className="flex min-h-full flex-col items-center justify-center gap-3.5 px-4 py-5 sm:px-6">
+                {/* Audio pill */}
+                <button
+                  type="button"
+                  onClick={onToggleMute}
+                  className="inline-flex items-center gap-2.5 rounded-2xl border border-violet-400/50 bg-gradient-to-r from-[#5b21b6] via-[#7c3aed] to-[#6d28d9] px-4 py-2 text-left shadow-[0_0_34px_rgba(124,58,237,0.5)] transition hover:brightness-110 active:scale-[0.99] sm:gap-3 sm:px-5"
+                  title={t("stage.mute")}
+                >
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/10 text-white">
+                    {showMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-[12px] font-bold text-white sm:text-[13px]">
+                      {showMuted ? t("stage.audioMuted") : t("stage.audioReady")}
                     </span>
-                    <span className="chip chip-muted">
-                      <Mic2 size={12} />
-                      {t("stage.requestedBy", { name: playing.clientName })}
-                    </span>
-                    {playing.license === "creativeCommon" && (
-                      <span className="chip chip-green">Creative Commons</span>
-                    )}
-                  </div>
-                </div>
-                <button type="button" onClick={skipCurrent} className="btn btn-ghost shrink-0">
-                  <SkipForward size={16} />
-                  {t("stage.skip")}
+                    <span className="block text-[10px] text-violet-200">{t("stage.audioSub")}</span>
+                  </span>
                 </button>
+
+                {/* Notice card */}
+                <div className="w-full max-w-[680px] rounded-[22px] border border-white/10 bg-[#100b18]/82 p-4 shadow-[0_24px_80px_rgba(0,0,0,0.55)] backdrop-blur-xl sm:p-6">
+                  <div className="flex items-center gap-3">
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-amber-400/35 bg-amber-400/10 text-amber-300">
+                      <ShieldAlert size={19} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="font-display text-lg leading-tight font-semibold text-white sm:text-xl">
+                          {t("stage.warnTitle")}
+                        </h2>
+                        <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[9px] font-bold tracking-[0.14em] text-slate-300 uppercase">
+                          {t("stage.cardBadge")}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-400">{t("stage.warnSubtitle")}</p>
+                    </div>
+                  </div>
+
+                  <div className="my-4 h-px bg-white/10" />
+
+                  <div className="rounded-2xl border border-amber-400/25 bg-amber-400/[0.07] px-3.5 py-3 text-[12.5px] leading-relaxed text-slate-200 sm:text-[13px]">
+                    <span className="font-bold text-amber-300">{t("stage.warnLeadLabel")} </span>
+                    {t("stage.warnLead")}
+                  </div>
+
+                  <div className="mt-2.5 space-y-2.5">
+                    <div className="flex items-start gap-2.5 rounded-2xl border border-white/10 bg-white/[0.035] px-3.5 py-3">
+                      <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-violet-300" />
+                      <p className="text-[12.5px] leading-relaxed text-slate-300">
+                        <strong className="font-semibold text-white">{t("stage.warnBullet1Title")}</strong>{" "}
+                        {t("stage.warnBullet1Body")}
+                      </p>
+                    </div>
+                    <div className="flex items-start gap-2.5 rounded-2xl border border-white/10 bg-white/[0.035] px-3.5 py-3">
+                      <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-violet-300" />
+                      <p className="text-[12.5px] leading-relaxed text-slate-300">
+                        <strong className="font-semibold text-white">{t("stage.warnBullet2Title")}</strong>{" "}
+                        {t("stage.warnBullet2Body")}
+                      </p>
+                    </div>
+                  </div>
+
+                  <p className="mt-4 flex items-start justify-center gap-1.5 text-center text-[11px] leading-relaxed text-slate-400">
+                    <Sparkles size={13} className="mt-0.5 shrink-0 text-violet-300" />
+                    {t("stage.warnFooter")}
+                  </p>
+                </div>
+
+                {approved.length > 0 && (
+                  <button type="button" onClick={onNext} className="btn btn-primary animate-fade-up px-5 py-2.5">
+                    <Play size={16} fill="currentColor" />
+                    {t("stage.playNext")} ({approved.length})
+                  </button>
+                )}
               </div>
-
-              <div className="mt-4">
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-brand-500 via-brand-400 to-gold-400 transition-[width] duration-500 ease-linear"
-                    style={{ width: `${percent}%` }}
-                  />
-                </div>
-                <div className="mt-1.5 flex justify-between text-xs text-slate-400 tabular-nums">
-                  <span>{formatDuration(progress.elapsed)}</span>
-                  <span>{formatDuration(progress.duration || playing.durationSeconds)}</span>
-                </div>
-              </div>
-
-              {nearEndActive && (
-                <div className="animate-pulse mt-3 flex items-center gap-2 rounded-2xl border border-gold-400/30 bg-gold-400/10 px-3.5 py-2.5 text-sm font-semibold text-gold-200">
-                  <BellRing size={16} className="shrink-0" />
-                  {t("stage.nearEndBanner", { sec: remainingSeconds })}
-                </div>
-              )}
-
-              <p className="mt-3 flex items-start gap-1.5 text-[11px] leading-relaxed text-slate-500">
-                <Info size={12} className="mt-0.5 shrink-0" />
-                {t("stage.autoplayHint")}
-              </p>
             </div>
-          )}
-        </section>
+          </>
+        )}
 
-        <aside className="glass h-fit rounded-3xl p-5">
-          <div className="mb-3 flex items-center gap-2.5">
-            <span className="grid h-9 w-9 place-items-center rounded-xl bg-brand-500/15 text-brand-300">
-              <ListMusic size={17} />
-            </span>
-            <h2 className="section-title flex-1">{t("stage.nextUp")}</h2>
-            <span className="chip chip-muted">{approved.length}</span>
+        {/* Standby overlay */}
+        {standby && (
+          <div className="absolute inset-0 z-30 grid place-items-center bg-[#07050c]/95 px-6 text-center backdrop-blur-md">
+            <div className="animate-fade-up max-w-sm">
+              <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl border border-violet-400/30 bg-violet-500/15 text-violet-200">
+                <MoonStar size={26} />
+              </div>
+              <h2 className="font-display text-xl font-semibold text-white sm:text-2xl">{t("stage.standbyTitle")}</h2>
+              <p className="mt-2 text-sm leading-relaxed text-slate-400">{t("stage.standbyDesc")}</p>
+              <button type="button" onClick={onResume} className="btn btn-primary mt-5 px-5 py-2.5">
+                <Power size={15} />
+                {t("stage.standbyResume")}
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Transport controls */}
+      <div className="relative z-20 shrink-0 border-t border-white/10 bg-[#0b0812]/96">
+        <div className="flex h-12 items-center gap-2 px-3 sm:gap-3 sm:px-5">
+          <button
+            type="button"
+            onClick={onTogglePlay}
+            aria-label={playLabel}
+            title={playLabel}
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-white transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/70"
+          >
+            {playing && isPlaying ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
+          </button>
+
+          <span className="shrink-0 text-[11px] font-semibold text-slate-100 tabular-nums sm:text-xs">
+            {formatDuration(elapsed)} / {formatDuration(duration)}
+          </span>
+
+          <div className="ml-1 flex min-w-0 items-center gap-1.5 sm:ml-2 sm:gap-2">
+            <button
+              type="button"
+              onClick={onToggleMute}
+              aria-label={t("stage.mute")}
+              title={t("stage.mute")}
+              className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-violet-300 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/70"
+            >
+              {showMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={volumeLevel}
+              onChange={(event) => onVolumeChange(Number(event.target.value))}
+              aria-label={t("stage.volume")}
+              className="stage-range w-16 sm:w-28"
+              style={{ "--fill": `${volumeLevel}%` } as CSSProperties}
+            />
+            <span className="hidden w-9 text-[11px] text-slate-300 tabular-nums sm:inline">{volumeLevel}%</span>
           </div>
 
-          {upNext.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-white/10 px-4 py-8 text-center">
-              <div className="mx-auto mb-3 grid h-11 w-11 place-items-center rounded-2xl bg-white/5 text-slate-500">
-                <ListMusic size={20} />
-              </div>
-              <p className="text-sm leading-relaxed text-slate-400">{t("stage.noNext")}</p>
-            </div>
-          ) : (
-            <ol className="divide-y divide-white/5">
-              {upNext.map((item, index) => (
-                <li key={item.id} className="flex items-center gap-3 py-2.5">
-                  <span className="w-5 shrink-0 text-center font-display text-sm font-bold text-slate-500">
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
-                  <div className="h-11 w-16 shrink-0 overflow-hidden rounded-lg bg-black/40 ring-1 ring-white/10">
-                    <img
-                      src={item.thumbnailUrl}
-                      alt=""
-                      loading="lazy"
-                      referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover"
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-slate-100">{item.songTitle}</p>
-                    {item.artistName && <p className="truncate text-xs text-slate-400">{item.artistName}</p>}
-                  </div>
-                  <span className="chip chip-gold shrink-0" title={t("stage.table", { n: item.groupNumber })}>
-                    <Users size={11} />
-                    {item.groupNumber}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          )}
-        </aside>
+          <span className="ml-auto shrink-0 text-[11px] text-slate-400 tabular-nums sm:text-xs">
+            {formatDuration(duration)}
+          </span>
+        </div>
+
+        <input
+          type="range"
+          min={0}
+          max={Math.max(1, duration)}
+          step={0.1}
+          value={Math.min(elapsed, Math.max(1, duration))}
+          disabled={!playing || duration <= 0}
+          onChange={(event) => onSeek(Number(event.target.value))}
+          aria-label={t("stage.seek")}
+          className="stage-progress"
+          style={{ "--fill": `${percent}%` } as CSSProperties}
+        />
+      </div>
+
+      {/* Footer queue bar */}
+      <div className="relative z-20 flex min-h-[46px] shrink-0 items-center gap-2 border-t border-white/5 bg-[#0b0812]/96 px-3 py-2 sm:gap-3 sm:px-5">
+        <Music2 size={14} className="hidden shrink-0 text-violet-400 sm:block" />
+        <p className="min-w-0 flex-1 text-[11.5px] leading-snug text-slate-300 sm:truncate sm:text-[12px]">{footerText}</p>
+
+        {pending.length > 0 && (
+          <Link
+            to="/queue"
+            className="chip chip-gold hidden shrink-0 sm:inline-flex"
+            title={t("stage.pendingBadge", { count: pending.length })}
+          >
+            <BellRing size={11} />
+            {t("stage.pendingBadge", { count: pending.length })}
+          </Link>
+        )}
+
+        <Link
+          to="/queue"
+          title={t("stage.queueOpen")}
+          aria-label={t("stage.queueOpen")}
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-2.5 text-xs font-semibold text-slate-100 transition hover:border-violet-400/40 hover:bg-violet-500/15 hover:text-white"
+        >
+          <ListMusic size={14} className="text-violet-300" />
+          <span className="tabular-nums">({approved.length})</span>
+          {pending.length > 0 && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400" />}
+        </Link>
+
+        <button
+          type="button"
+          onClick={onNext}
+          disabled={!playing && approved.length === 0}
+          title={nextLabel}
+          aria-label={nextLabel}
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-violet-400/45 bg-violet-500/15 text-violet-100 transition hover:bg-violet-500/30 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/70 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <SkipForward size={15} />
+        </button>
       </div>
     </div>
   );

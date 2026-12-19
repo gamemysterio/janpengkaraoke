@@ -1,7 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { HostProvider } from "./host/HostContext";
 import { HostLayout } from "./host/HostLayout";
-import { StagePage } from "./host/StagePage";
 import { QueuePage } from "./host/QueuePage";
 import { GroupsPage } from "./host/GroupsPage";
 import { SettingsPage } from "./host/SettingsPage";
@@ -19,7 +18,7 @@ export default function App() {
             </HostProvider>
           }
         >
-          <Route index element={<StagePage />} />
+          <Route index element={null} />
           <Route path="queue" element={<QueuePage />} />
           <Route path="groups" element={<GroupsPage />} />
           <Route path="settings" element={<SettingsPage />} />

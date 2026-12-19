@@ -1,8 +1,25 @@
 import { useEffect, useRef } from "react";
 
+export interface PlayerControls {
+  play: () => void;
+  pause: () => void;
+  seekTo: (seconds: number) => void;
+  setVolume: (volume: number) => void;
+  mute: () => void;
+  unMute: () => void;
+  getState: () => number;
+}
+
+export type PlayerPlaybackState = "playing" | "paused" | "ended" | "buffering" | "other";
+
 interface YTPlayer {
   playVideo: () => void;
   pauseVideo?: () => void;
+  seekTo?: (seconds: number, allowSeekAhead: boolean) => void;
+  setVolume?: (volume: number) => void;
+  mute?: () => void;
+  unMute?: () => void;
+  getPlayerState?: () => number;
   destroy: () => void;
   getCurrentTime: () => number;
   getDuration: () => number;
@@ -68,21 +85,38 @@ function loadYouTubeApi(): Promise<YTNamespace> {
   return apiPromise;
 }
 
+function mapPlayerState(code: number): PlayerPlaybackState {
+  if (code === 1) return "playing";
+  if (code === 2) return "paused";
+  if (code === 0) return "ended";
+  if (code === 3) return "buffering";
+  return "other";
+}
+
 export interface YouTubePlayerProps {
   videoId: string;
   onEnded: () => void;
   onError: (code: number) => void;
   onProgress?: (elapsedSeconds: number, durationSeconds: number) => void;
+  onReady?: (controls: PlayerControls) => void;
+  onPlaybackState?: (state: PlayerPlaybackState) => void;
 }
 
 /**
  * Thin wrapper around the official YouTube IFrame Player API.
  * Songs play inside YouTube's own embedded player; nothing is downloaded.
  */
-export function YouTubePlayer({ videoId, onEnded, onError, onProgress }: YouTubePlayerProps) {
+export function YouTubePlayer({
+  videoId,
+  onEnded,
+  onError,
+  onProgress,
+  onReady,
+  onPlaybackState,
+}: YouTubePlayerProps) {
   const mountRef = useRef<HTMLDivElement>(null);
-  const callbacks = useRef({ onEnded, onError, onProgress });
-  callbacks.current = { onEnded, onError, onProgress };
+  const callbacks = useRef({ onEnded, onError, onProgress, onReady, onPlaybackState });
+  callbacks.current = { onEnded, onError, onProgress, onReady, onPlaybackState };
 
   useEffect(() => {
     let cancelled = false;
@@ -114,6 +148,59 @@ export function YouTubePlayer({ videoId, onEnded, onError, onProgress }: YouTube
           events: {
             onReady: (event) => {
               if (cancelled) return;
+              const activePlayer = player;
+              const controls: PlayerControls = {
+                play: () => {
+                  try {
+                    activePlayer?.playVideo();
+                  } catch {
+                    /* ignore */
+                  }
+                },
+                pause: () => {
+                  try {
+                    activePlayer?.pauseVideo?.();
+                  } catch {
+                    /* ignore */
+                  }
+                },
+                seekTo: (seconds) => {
+                  try {
+                    activePlayer?.seekTo?.(seconds, true);
+                  } catch {
+                    /* ignore */
+                  }
+                },
+                setVolume: (volume) => {
+                  try {
+                    activePlayer?.setVolume?.(Math.min(100, Math.max(0, Math.round(volume))));
+                  } catch {
+                    /* ignore */
+                  }
+                },
+                mute: () => {
+                  try {
+                    activePlayer?.mute?.();
+                  } catch {
+                    /* ignore */
+                  }
+                },
+                unMute: () => {
+                  try {
+                    activePlayer?.unMute?.();
+                  } catch {
+                    /* ignore */
+                  }
+                },
+                getState: () => {
+                  try {
+                    return activePlayer?.getPlayerState?.() ?? -1;
+                  } catch {
+                    return -1;
+                  }
+                },
+              };
+              callbacks.current.onReady?.(controls);
               try {
                 event.target.playVideo();
               } catch {
@@ -121,7 +208,10 @@ export function YouTubePlayer({ videoId, onEnded, onError, onProgress }: YouTube
               }
             },
             onStateChange: (event) => {
-              if (!cancelled && event.data === 0) callbacks.current.onEnded();
+              if (cancelled) return;
+              const mapped = mapPlayerState(event.data);
+              callbacks.current.onPlaybackState?.(mapped);
+              if (event.data === 0) callbacks.current.onEnded();
             },
             onError: (event) => {
               if (!cancelled) callbacks.current.onError(event.data);

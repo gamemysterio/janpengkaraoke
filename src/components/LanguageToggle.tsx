@@ -1,33 +1,18 @@
 import { useI18n } from "../i18n/i18n";
 
+/** Compact language button in the top bar, styled like the reference screen. */
 export function LanguageToggle() {
-  const { lang, setLang } = useI18n();
+  const { lang, toggleLang } = useI18n();
+  const nextLabel = lang === "th" ? "Switch to English" : "เปลี่ยนเป็นภาษาไทย";
   return (
-    <div
-      className="inline-flex items-center rounded-full border border-white/10 bg-white/5 p-0.5 text-xs font-semibold"
-      role="group"
-      aria-label="Language"
+    <button
+      type="button"
+      onClick={toggleLang}
+      aria-label={nextLabel}
+      title={nextLabel}
+      className="topbar-icon-btn font-display text-[11px] font-bold tracking-wide text-brand-300"
     >
-      <button
-        type="button"
-        onClick={() => setLang("th")}
-        aria-pressed={lang === "th"}
-        className={`rounded-full px-2.5 py-1 transition ${
-          lang === "th" ? "bg-white text-night-950 shadow" : "text-slate-400 hover:text-white"
-        }`}
-      >
-        ไทย
-      </button>
-      <button
-        type="button"
-        onClick={() => setLang("en")}
-        aria-pressed={lang === "en"}
-        className={`rounded-full px-2.5 py-1 transition ${
-          lang === "en" ? "bg-white text-night-950 shadow" : "text-slate-400 hover:text-white"
-        }`}
-      >
-        EN
-      </button>
-    </div>
+      {lang === "th" ? "TH" : "EN"}
+    </button>
   );
 }

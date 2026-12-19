@@ -1,97 +1,200 @@
-import { NavLink, Outlet } from "react-router-dom";
-import { ListMusic, Mic2, QrCode, Settings as SettingsIcon, Wifi, WifiOff } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import {
+  Crown,
+  LayoutGrid,
+  ListMusic,
+  Maximize2,
+  Minimize2,
+  Mic2,
+  MonitorSmartphone,
+  Power,
+  QrCode,
+  Settings as SettingsIcon,
+  WifiOff,
+} from "lucide-react";
 import { useI18n } from "../i18n/i18n";
+import type { MessageKey } from "../i18n/messages";
 import { useHost, type HostConnStatus } from "./HostContext";
 import { LanguageToggle } from "../components/LanguageToggle";
 import { InstallButton } from "../components/InstallButton";
+import { StagePage } from "./StagePage";
 import { Toasts } from "../components/Toasts";
+import { QuickQrModal } from "../components/QuickQrModal";
+import { ConnectionPanel } from "../components/ConnectionPanel";
 
-const CONN_STYLE: Record<HostConnStatus, { dot: string; box: string }> = {
-  online: { dot: "bg-emerald-400", box: "border-emerald-400/25 bg-emerald-400/10 text-emerald-200" },
-  connecting: { dot: "bg-gold-400 animate-pulse", box: "border-gold-400/25 bg-gold-400/10 text-gold-200" },
-  offline: { dot: "bg-rose-400 animate-pulse", box: "border-rose-400/25 bg-rose-400/10 text-rose-200" },
+const CONN_STYLE: Record<HostConnStatus, { box: string; label: MessageKey }> = {
+  online: { box: "border-emerald-400/30 bg-emerald-400/10 text-emerald-200 hover:bg-emerald-400/15", label: "conn.connected" },
+  connecting: {
+    box: "border-gold-400/30 bg-gold-400/10 text-gold-200 hover:bg-gold-400/15",
+    label: "conn.connectingShort",
+  },
+  offline: { box: "border-rose-400/30 bg-rose-400/10 text-rose-200 hover:bg-rose-400/15", label: "conn.offlineShort" },
 };
 
 export function HostLayout() {
   const { t } = useI18n();
-  const { status, pending, guests, toasts, dismissToast } = useHost();
+  const { state, status, pending, toasts, dismissToast, pushToast } = useHost();
+  const location = useLocation();
+  const navigate = useNavigate();
 
-  const connLabel =
-    status === "online" ? t("connOnline") : status === "connecting" ? t("connConnecting") : t("connOffline");
+  const [qrOpen, setQrOpen] = useState(false);
+  const [connOpen, setConnOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const isStage = location.pathname === "/";
+  const standby = isStage && new URLSearchParams(location.search).get("standby") === "1";
   const connStyle = CONN_STYLE[status];
+
+  useEffect(() => {
+    const onChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onChange);
+    onChange();
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen();
+      else pushToast(t("stage.fullscreenFailed"), "warn");
+    } catch {
+      pushToast(t("stage.fullscreenFailed"), "warn");
+    }
+  }, [pushToast, t]);
+
+  const toggleStandby = () => {
+    if (standby) navigate("/", { replace: true });
+    else navigate("/?standby=1");
+  };
 
   const tabs = [
     { to: "/", label: t("nav.stage"), icon: Mic2, end: true, badge: 0 },
     { to: "/queue", label: t("nav.queue"), icon: ListMusic, end: false, badge: pending.length },
-    { to: "/groups", label: t("nav.groups"), icon: QrCode, end: false, badge: guests.length > 0 ? guests.length : 0 },
+    { to: "/groups", label: t("nav.groups"), icon: QrCode, end: false, badge: 0 },
     { to: "/settings", label: t("nav.settings"), icon: SettingsIcon, end: false, badge: 0 },
   ];
 
+  const iconLinkClass = ({ isActive }: { isActive: boolean }) =>
+    `topbar-icon-btn ${isActive ? "topbar-icon-btn-active" : ""}`;
+
   return (
     <div className="flex min-h-dvh flex-col">
-      <header className="sticky top-0 z-40 border-b border-white/10 bg-night-950/80 backdrop-blur-xl">
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <NavLink to="/" className="flex min-w-0 items-center gap-3">
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-brand-500 to-violet-400 text-white shadow-lg shadow-brand-500/30">
-                <Mic2 size={20} strokeWidth={2.4} />
-              </span>
-              <span className="min-w-0">
-                <span className="block font-display text-xl leading-tight font-bold tracking-tight">
-                  Janpeng<span className="bg-gradient-to-r from-brand-300 to-gold-300 bg-clip-text text-transparent">Karaoke</span>
-                </span>
-                <span className="hidden truncate text-[11px] text-slate-400 sm:block">{t("tagline")}</span>
-              </span>
-            </NavLink>
+      <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0b0812]/92 backdrop-blur-xl">
+        <div className="flex h-14 items-center gap-2 px-3 sm:gap-3 sm:px-5">
+          <Link to="/" className="flex min-w-0 items-center gap-2.5" title={state.profile.hostName}>
+            <span className="vip-pill">
+              <Crown size={14} strokeWidth={2.4} />
+              VIP 0
+            </span>
+            <span className="hidden max-w-[34vw] truncate font-display text-[15px] font-semibold tracking-tight text-white min-[480px]:block sm:max-w-[260px] sm:text-base">
+              {state.profile.hostName}
+            </span>
+          </Link>
 
-            <div className="ml-auto flex items-center gap-2">
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${connStyle.box}`}
-                title={connLabel}
-              >
-                {status === "offline" ? <WifiOff size={13} /> : <Wifi size={13} className={status === "connecting" ? "animate-pulse" : ""} />}
-                <span className="hidden md:inline">{connLabel}</span>
-              </span>
+          <LanguageToggle />
+
+          <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
+            <span className="hidden sm:contents">
               <InstallButton />
-              <LanguageToggle />
-            </div>
+            </span>
+            <button
+              type="button"
+              onClick={() => void toggleFullscreen()}
+              className="topbar-icon-btn"
+              title={isFullscreen ? t("topbar.exitFullscreen") : t("topbar.fullscreen")}
+              aria-label={isFullscreen ? t("topbar.exitFullscreen") : t("topbar.fullscreen")}
+            >
+              {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setQrOpen(true)}
+              className="topbar-icon-btn"
+              title={t("topbar.qr")}
+              aria-label={t("topbar.qr")}
+            >
+              <QrCode size={16} />
+            </button>
+            <NavLink to="/groups" className={iconLinkClass} title={t("topbar.groups")} aria-label={t("topbar.groups")}>
+              <LayoutGrid size={15} />
+            </NavLink>
+            <button
+              type="button"
+              onClick={() => setConnOpen(true)}
+              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2 text-[11px] font-semibold transition sm:px-2.5 sm:text-xs ${connStyle.box}`}
+              title={t("topbar.connection")}
+              aria-label={`${t("topbar.connection")}: ${t(connStyle.label)}`}
+            >
+              {status === "offline" ? <WifiOff size={14} /> : <MonitorSmartphone size={14} />}
+              <span className="hidden lg:inline">{t(connStyle.label)}</span>
+            </button>
+            <NavLink to="/settings" className={iconLinkClass} title={t("topbar.settings")} aria-label={t("topbar.settings")}>
+              <SettingsIcon size={15} />
+            </NavLink>
+            <button
+              type="button"
+              onClick={toggleStandby}
+              className={`topbar-icon-btn ${standby ? "topbar-icon-btn-active" : ""}`}
+              title={standby ? t("topbar.resume") : t("topbar.standby")}
+              aria-label={standby ? t("topbar.resume") : t("topbar.standby")}
+              aria-pressed={standby}
+            >
+              <Power size={16} />
+            </button>
           </div>
-
-          <nav className="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5" aria-label="Main">
-            {tabs.map((tab) => {
-              const Icon = tab.icon;
-              return (
-                <NavLink
-                  key={tab.to}
-                  to={tab.to}
-                  end={tab.end}
-                  className={({ isActive }) =>
-                    `inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3.5 py-2 text-sm font-semibold transition ${
-                      isActive
-                        ? "border-white/15 bg-white/10 text-white shadow-inner"
-                        : "border-transparent text-slate-400 hover:bg-white/5 hover:text-white"
-                    }`
-                  }
-                >
-                  <Icon size={16} />
-                  {tab.label}
-                  {tab.badge > 0 && (
-                    <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-brand-500 px-1.5 py-0.5 text-[10px] leading-none font-bold text-white">
-                      {tab.badge}
-                    </span>
-                  )}
-                </NavLink>
-              );
-            })}
-          </nav>
         </div>
+
+        {!isStage && (
+          <nav className="border-t border-white/5" aria-label="Main">
+            <div className="no-scrollbar mx-auto flex w-full max-w-6xl gap-1 overflow-x-auto px-3 py-1.5 sm:px-6">
+              {tabs.map((tab) => {
+                const Icon = tab.icon;
+                return (
+                  <NavLink
+                    key={tab.to}
+                    to={tab.to}
+                    end={tab.end}
+                    className={({ isActive }) =>
+                      `inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                        isActive
+                          ? "border-violet-400/40 bg-violet-500/15 text-violet-100"
+                          : "border-transparent text-slate-400 hover:bg-white/5 hover:text-white"
+                      }`
+                    }
+                  >
+                    <Icon size={14} />
+                    {tab.label}
+                    {tab.badge > 0 && (
+                      <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] leading-none font-bold text-night-950">
+                        {tab.badge}
+                      </span>
+                    )}
+                  </NavLink>
+                );
+              })}
+            </div>
+          </nav>
+        )}
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
-        <Outlet />
-      </main>
+      {/*
+        The stage stays mounted while the host visits the queue, groups or settings
+        pages, so the YouTube player keeps playing (and auto-advance keeps working)
+        in the background instead of stopping when the host approves the next song.
+      */}
+      <div className={isStage ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+        <StagePage />
+      </div>
+      {!isStage && (
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+          <Outlet />
+        </main>
+      )}
 
       <Toasts toasts={toasts} onDismiss={dismissToast} />
+      <QuickQrModal open={qrOpen} onClose={() => setQrOpen(false)} />
+      <ConnectionPanel open={connOpen} onClose={() => setConnOpen(false)} />
     </div>
   );
 }
