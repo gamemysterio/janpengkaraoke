@@ -100,6 +100,8 @@ export interface YouTubePlayerProps {
   onProgress?: (elapsedSeconds: number, durationSeconds: number) => void;
   onReady?: (controls: PlayerControls) => void;
   onPlaybackState?: (state: PlayerPlaybackState) => void;
+  /** Asked when the player is created; false keeps a hidden stage silent until it is shown. */
+  shouldAutoplay?: () => boolean;
 }
 
 /**
@@ -113,10 +115,11 @@ export function YouTubePlayer({
   onProgress,
   onReady,
   onPlaybackState,
+  shouldAutoplay,
 }: YouTubePlayerProps) {
   const mountRef = useRef<HTMLDivElement>(null);
-  const callbacks = useRef({ onEnded, onError, onProgress, onReady, onPlaybackState });
-  callbacks.current = { onEnded, onError, onProgress, onReady, onPlaybackState };
+  const callbacks = useRef({ onEnded, onError, onProgress, onReady, onPlaybackState, shouldAutoplay });
+  callbacks.current = { onEnded, onError, onProgress, onReady, onPlaybackState, shouldAutoplay };
 
   useEffect(() => {
     let cancelled = false;
@@ -132,8 +135,9 @@ export function YouTubePlayer({
         mountRef.current.appendChild(target);
 
         const protocol = window.location.protocol;
+        const autoplay = callbacks.current.shouldAutoplay?.() ?? true;
         const playerVars: Record<string, string | number> = {
-          autoplay: 1,
+          autoplay: autoplay ? 1 : 0,
           rel: 0,
           playsinline: 1,
           controls: 1,
@@ -201,10 +205,12 @@ export function YouTubePlayer({
                 },
               };
               callbacks.current.onReady?.(controls);
-              try {
-                event.target.playVideo();
-              } catch {
-                /* autoplay may need a tap; the built-in controls still work */
+              if (callbacks.current.shouldAutoplay?.() ?? true) {
+                try {
+                  event.target.playVideo();
+                } catch {
+                  /* autoplay may need a tap; the built-in controls still work */
+                }
               }
             },
             onStateChange: (event) => {

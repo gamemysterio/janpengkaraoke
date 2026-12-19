@@ -115,7 +115,7 @@ export function GroupsPage() {
                   {t("groups.groupLabel", { n })}
                 </h2>
                 <Link
-                  to={n === 1 ? "/" : `/stage/${n}`}
+                  to={`/stage/${n}`}
                   className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] font-semibold text-violet-200 transition hover:bg-violet-500/15 hover:text-white"
                   title={t("groups.openStage", { n })}
                 >

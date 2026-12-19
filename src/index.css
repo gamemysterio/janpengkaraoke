@@ -174,7 +174,7 @@
 
   /* ---- Guest song search (image-2.png style) ---- */
   .karaoke-mode-btn {
-    @apply inline-flex h-[52px] w-[64px] shrink-0 flex-col items-center justify-center gap-1 rounded-2xl px-1 text-[10px] leading-none font-bold transition duration-150 select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/70 active:scale-[0.97];
+    @apply inline-flex h-12 w-[54px] shrink-0 flex-col items-center justify-center gap-1 rounded-2xl px-1 text-[10px] leading-none font-bold whitespace-nowrap transition duration-150 select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/70 active:scale-[0.97] min-[380px]:w-[60px] sm:h-[52px] sm:w-[64px];
   }
 
   .karaoke-mode-btn-active {
@@ -190,7 +190,8 @@
   }
 
   .karaoke-search-input {
-    @apply h-[52px] min-w-0 flex-1 rounded-2xl border border-white/10 px-3.5 text-[13px] text-white outline-none transition placeholder:text-slate-400 sm:px-4 sm:text-sm;
+    @apply h-12 w-full min-w-0 flex-1 rounded-2xl border border-white/10 px-3 text-[16px] text-white outline-none transition placeholder:text-[13px] placeholder:text-slate-400 sm:h-[52px] sm:px-4 sm:text-sm sm:placeholder:text-sm;
+    text-overflow: ellipsis;
     -webkit-appearance: none;
     appearance: none;
     background-color: #120f1c;
@@ -208,7 +209,7 @@
   }
 
   .karaoke-tool-btn {
-    @apply inline-grid h-[52px] w-[46px] shrink-0 place-items-center rounded-2xl border border-white/10 bg-white/[0.04] text-slate-300 transition hover:border-brand-400/40 hover:bg-brand-500/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/70 active:scale-[0.97];
+    @apply inline-grid h-12 w-10 shrink-0 place-items-center rounded-2xl border border-white/10 bg-white/[0.04] text-slate-300 transition hover:border-brand-400/40 hover:bg-brand-500/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/70 active:scale-[0.97] min-[380px]:w-11 sm:h-[52px] sm:w-[46px];
   }
 
   .karaoke-tool-btn-active {
@@ -216,7 +217,7 @@
   }
 
   .karaoke-search-submit {
-    @apply inline-grid h-[52px] w-[46px] shrink-0 place-items-center rounded-2xl transition hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300/80 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-45 disabled:active:scale-100;
+    @apply inline-grid h-12 w-11 shrink-0 place-items-center rounded-2xl transition hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300/80 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-45 disabled:active:scale-100 sm:h-[52px] sm:w-[46px];
     color: #1d123d;
     background: linear-gradient(160deg, #d6c9ff 0%, #a78bfa 100%);
     box-shadow:

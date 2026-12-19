@@ -72,11 +72,18 @@ function StagePanel({ groupNumber, active }: { groupNumber: number; active: bool
   const controlsRef = useRef<PlayerControls | null>(null);
   const volumeRef = useRef(volume);
   const mutedRef = useRef(muted);
-  const standbyRef = useRef(standby);
-  const wasStandbyRef = useRef(standby);
+  /**
+   * Only the stage on screen may make sound. Every other stage is paused AND
+   * muted, so two stages can never play over each other; when the host comes
+   * back, the song continues exactly where it stopped.
+   */
+  const audible = active && !standby;
+  const audibleRef = useRef(audible);
+  /** True after the host pressed pause on this stage; switching stages keeps it paused. */
+  const userPausedRef = useRef(false);
   volumeRef.current = volume;
   mutedRef.current = muted;
-  standbyRef.current = standby;
+  audibleRef.current = audible;
 
   const playingId = playing?.id ?? null;
 
@@ -85,18 +92,38 @@ function StagePanel({ groupNumber, active }: { groupNumber: number; active: bool
     setVideoError(null);
     setIsPlaying(false);
     controlsRef.current = null;
+    userPausedRef.current = false;
   }, [playingId]);
 
-  const handleReady = useCallback((controls: PlayerControls) => {
-    controlsRef.current = controls;
-    controls.setVolume(volumeRef.current);
-    if (mutedRef.current) controls.mute();
-    else controls.unMute();
-    if (standbyRef.current) controls.pause();
+  const applyAudibility = useCallback((controls: PlayerControls) => {
+    if (audibleRef.current) {
+      controls.setVolume(volumeRef.current);
+      if (mutedRef.current) controls.mute();
+      else controls.unMute();
+      if (!userPausedRef.current) controls.play();
+    } else {
+      controls.mute();
+      controls.pause();
+    }
   }, []);
+
+  const handleReady = useCallback(
+    (controls: PlayerControls) => {
+      controlsRef.current = controls;
+      applyAudibility(controls);
+    },
+    [applyAudibility],
+  );
+
+  const handleShouldAutoplay = useCallback(() => audibleRef.current && !userPausedRef.current, []);
 
   const handlePlaybackState = useCallback((next: PlayerPlaybackState) => {
     setIsPlaying(next === "playing");
+    // A hidden stage must stay silent even if YouTube resumes on its own (e.g. after buffering).
+    if (next === "playing" && !audibleRef.current) {
+      controlsRef.current?.mute();
+      controlsRef.current?.pause();
+    }
   }, []);
 
   const handleProgress = useCallback((elapsed: number, duration: number) => {
@@ -111,13 +138,9 @@ function StagePanel({ groupNumber, active }: { groupNumber: number; active: bool
   }, []);
 
   useEffect(() => {
-    const was = wasStandbyRef.current;
-    wasStandbyRef.current = standby;
     const controls = controlsRef.current;
-    if (!controls) return;
-    if (standby) controls.pause();
-    else if (was && playing) controls.play();
-  }, [standby, playing]);
+    if (controls) applyAudibility(controls);
+  }, [audible, applyAudibility]);
 
   const activeError = playing && videoError?.id === playing.id ? videoError : null;
   const remainingSeconds = Math.max(
@@ -131,7 +154,7 @@ function StagePanel({ groupNumber, active }: { groupNumber: number; active: bool
       <StageView
       t={t}
       standby={standby}
-      onResume={() => navigate(groupNumber === 1 ? "/" : `/stage/${groupNumber}`, { replace: true })}
+      onResume={() => navigate(`/stage/${groupNumber}`, { replace: true })}
       playing={playing}
       approved={approved}
       pending={pending}
@@ -176,6 +199,7 @@ function StagePanel({ groupNumber, active }: { groupNumber: number; active: bool
         });
       }}
       onReady={handleReady}
+      shouldAutoplay={handleShouldAutoplay}
       onPlaybackState={handlePlaybackState}
       onVideoEnded={() => handleVideoEnded(groupNumber)}
       onTogglePlay={() => {
@@ -187,8 +211,13 @@ function StagePanel({ groupNumber, active }: { groupNumber: number; active: bool
         const controls = controlsRef.current;
         if (!controls) return;
         haptic("light");
-        if (isPlaying) controls.pause();
-        else controls.play();
+        if (isPlaying) {
+          userPausedRef.current = true;
+          controls.pause();
+        } else {
+          userPausedRef.current = false;
+          controls.play();
+        }
       }}
       onNext={() => {
         haptic("light");
@@ -240,6 +269,7 @@ interface StageViewProps {
   onVolumeChange: (value: number) => void;
   onToggleMute: () => void;
   onReady: (controls: PlayerControls) => void;
+  shouldAutoplay: () => boolean;
   onPlaybackState: (state: PlayerPlaybackState) => void;
   onVideoEnded: () => void;
   onTogglePlay: () => void;
@@ -270,6 +300,7 @@ function StageView({
   onVolumeChange,
   onToggleMute,
   onReady,
+  shouldAutoplay,
   onPlaybackState,
   onVideoEnded,
   onTogglePlay,
@@ -355,6 +386,7 @@ function StageView({
               key={playing.id}
               videoId={playing.youtubeVideoId}
               onReady={onReady}
+              shouldAutoplay={shouldAutoplay}
               onEnded={onVideoEnded}
               onError={onError}
               onProgress={onProgress}

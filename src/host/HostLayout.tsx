@@ -64,6 +64,14 @@ export function HostLayout() {
       setActiveGroup(routeStage);
     }
   }, [routeStage, activeGroup, setActiveGroup]);
+
+  // "/" is just the home address: send it to the stage that is really shown, so the
+  // address bar and the stage buttons always agree (this was why stage 1 got stuck).
+  useEffect(() => {
+    if (location.pathname === "/") {
+      navigate(`/stage/${activeGroup}${location.search}`, { replace: true });
+    }
+  }, [location.pathname, location.search, activeGroup, navigate]);
   const connStyle = CONN_STYLE[status];
 
   useEffect(() => {
@@ -84,12 +92,12 @@ export function HostLayout() {
   }, [pushToast, t]);
 
   const toggleStandby = () => {
-    if (standby) navigate("/", { replace: true });
-    else navigate("/?standby=1");
+    if (standby) navigate(`/stage/${activeGroup}`, { replace: true });
+    else navigate(`/stage/${activeGroup}?standby=1`);
   };
 
   const tabs = [
-    { to: activeGroup === 1 ? "/" : `/stage/${activeGroup}`, label: t("nav.stage"), icon: Mic2, end: false, badge: 0 },
+    { to: `/stage/${activeGroup}`, label: t("nav.stage"), icon: Mic2, end: false, badge: 0 },
     { to: "/queue", label: t("nav.queue"), icon: ListMusic, end: false, badge: pending.length },
     { to: "/groups", label: t("nav.groups"), icon: QrCode, end: false, badge: 0 },
     { to: "/settings", label: t("nav.settings"), icon: SettingsIcon, end: false, badge: 0 },
@@ -102,7 +110,7 @@ export function HostLayout() {
     <div className="flex min-h-dvh flex-col">
       <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0b0812]/92 backdrop-blur-xl">
         <div className="flex h-14 items-center gap-2 px-3 sm:gap-3 sm:px-5">
-          <Link to="/" className="flex min-w-0 items-center gap-2.5" title={state.profile.hostName}>
+          <Link to={`/stage/${activeGroup}`} className="flex min-w-0 items-center gap-2.5" title={state.profile.hostName}>
             <span className="vip-pill">
               <Crown size={14} strokeWidth={2.4} />
               VIP 0
@@ -183,7 +191,7 @@ export function HostLayout() {
                 return (
                   <Link
                     key={n}
-                    to={n === 1 ? "/" : `/stage/${n}`}
+                    to={`/stage/${n}`}
                     aria-current={isActive ? "page" : undefined}
                     title={t("stage.stageTabTitle", { n, count: queued })}
                     className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition ${

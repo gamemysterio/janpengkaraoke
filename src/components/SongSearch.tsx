@@ -266,7 +266,7 @@ export function SongSearch({ resetKey, pickingId, onPick }: SongSearchProps) {
     <div>
       <form onSubmit={handleSubmit} role="search" aria-label={t("join.searchInputLabel")}>
         {/* Search Mode Toggle: General vs Filtered */}
-        <div className="mb-2.5 flex items-center gap-2">
+        <div className="mb-2.5 flex flex-wrap items-center gap-x-2 gap-y-1">
           <button
             type="button"
             onClick={handleSearchModeToggle}
@@ -290,13 +290,45 @@ export function SongSearch({ resetKey, pickingId, onPick }: SongSearchProps) {
               </>
             )}
           </button>
-          <span className="text-[11px] text-slate-500">{t("join.searchModeDesc", { mode: isFilteredMode ? t("join.searchModeFilteredShort") : t("join.searchModeGeneralShort") })}</span>
+          <span className="min-w-0 text-[11px] text-slate-500">{t("join.searchModeDesc", { mode: isFilteredMode ? t("join.searchModeFilteredShort") : t("join.searchModeGeneralShort") })}</span>
         </div>
 
+        {/* Category pills (General mode): own row that scrolls sideways, so the search row always fits a phone */}
+        {!isFilteredMode && (
+          <div
+            className="no-scrollbar -mx-0.5 mb-2 flex items-center gap-1.5 overflow-x-auto px-0.5 pb-0.5"
+            role="group"
+            aria-label={t("join.searchCategoryLabel")}
+          >
+            {SEARCH_CATEGORIES.map((cat) => {
+              const Icon = cat.icon;
+              const isActive = selectedCategory === cat.id;
+              const colorClasses = {
+                brand: isActive ? "bg-brand-500/20 text-brand-200 border-brand-400/30" : "bg-white/5 text-slate-300 border-white/10 hover:bg-white/10 hover:text-white",
+                orange: isActive ? "bg-orange-400/20 text-orange-200 border-orange-400/30" : "bg-white/5 text-slate-300 border-white/10 hover:bg-white/10 hover:text-white",
+                aqua: isActive ? "bg-aqua-400/15 text-aqua-200 border-aqua-400/30" : "bg-white/5 text-slate-300 border-white/10 hover:bg-white/10 hover:text-white",
+                gold: isActive ? "bg-gold-400/15 text-gold-200 border-gold-400/30" : "bg-white/5 text-slate-300 border-white/10 hover:bg-white/10 hover:text-white",
+              };
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => handleCategoryClick(cat.id)}
+                  aria-pressed={isActive}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition ${colorClasses[cat.color as keyof typeof colorClasses]}`}
+                >
+                  <Icon size={12} />
+                  <span>{t(cat.labelKey)}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Search Input Row */}
-        <div className="flex items-center gap-2">
-          {/* Karaoke/Normal Toggle (Filtered Mode) or Category Pills (General Mode) */}
-          {isFilteredMode ? (
+        <div className="flex w-full min-w-0 items-center gap-1.5 sm:gap-2">
+          {/* Karaoke/Normal Toggle (Filtered Mode) */}
+          {isFilteredMode && (
             <button
               type="button"
               onClick={handleToggleMode}
@@ -308,37 +340,12 @@ export function SongSearch({ resetKey, pickingId, onPick }: SongSearchProps) {
               <WandSparkles size={18} strokeWidth={2.3} />
               <span>{t("join.searchKaraoke")}</span>
             </button>
-          ) : (
-            <div className="flex items-center gap-1" role="group" aria-label={t("join.searchCategoryLabel")}>
-              {SEARCH_CATEGORIES.map((cat) => {
-                const Icon = cat.icon;
-                const isActive = selectedCategory === cat.id;
-                const colorClasses = {
-                  brand: isActive ? "bg-brand-500/20 text-brand-200 border-brand-400/30" : "bg-white/5 text-slate-300 border-white/10 hover:bg-white/10 hover:text-white",
-                  orange: isActive ? "bg-orange-400/20 text-orange-200 border-orange-400/30" : "bg-white/5 text-slate-300 border-white/10 hover:bg-white/10 hover:text-white",
-                  aqua: isActive ? "bg-aqua-400/15 text-aqua-200 border-aqua-400/30" : "bg-white/5 text-slate-300 border-white/10 hover:bg-white/10 hover:text-white",
-                  gold: isActive ? "bg-gold-400/15 text-gold-200 border-gold-400/30" : "bg-white/5 text-slate-300 border-white/10 hover:bg-white/10 hover:text-white",
-                };
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => handleCategoryClick(cat.id)}
-                    aria-pressed={isActive}
-                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium border transition ${colorClasses[cat.color as keyof typeof colorClasses]}`}
-                  >
-                    <Icon size={12} />
-                    <span>{t(cat.labelKey)}</span>
-                  </button>
-                );
-              })}
-            </div>
           )}
 
           <label htmlFor="yt-search" className="sr-only">
             {t("join.searchInputLabel")}
           </label>
-          <div className="relative flex-1">
+          <div className="relative min-w-0 flex-1">
             <input
               ref={inputRef}
               id="yt-search"
