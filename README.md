@@ -239,3 +239,15 @@ repo อยู่บน branch `main` เชื่อมกับ `https://githu
 ## License
 
 MIT (`package.json`)
+
+## 11. Deploy ฟรีบน Render (ไม่ต้องมีเซิร์ฟเวอร์)
+
+มี `render.yaml` + `Dockerfile` พร้อม deploy แบบกดปุ่มเดียว:
+
+1. เปิด https://render.com/deploy?repo=https://github.com/gamemysterio/janpengkaraoke
+2. Sign in with GitHub (บัญชี `gamemysterio`) → Apply
+3. รอ 2–4 นาที จะได้ URL `https://<ชื่อ>.onrender.com` ใช้ได้ทุกที่แบบ HTTPS + WebSocket
+4. QR ฝั่งโฮสต์จะใช้โดเมน Render อัตโนมัติ ไม่ต้องตั้ง `VITE_PUBLIC_URL`
+
+รายละเอียดและข้อจำกัดแผนฟรี (sleep หลังไม่มีทราฟฟี 15 นาที, ครั้งแรกตื่น ~1 นาที): ดู `deploy/render.md`
+

@@ -1,0 +1,18 @@
+# One-click Render Blueprint: https://render.com/deploy?repo=https://github.com/gamemysterio/janpengkaraoke
+services:
+  - type: web
+    name: janpengkaraoke
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: LOG_LEVEL
+        value: info
