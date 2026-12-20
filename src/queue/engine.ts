@@ -463,6 +463,27 @@ export function playNextApproved(state: HostState, now: number = Date.now(), gro
   return playItem(state, next.id, now);
 }
 
+/**
+ * Starts the first approved song on one stage when that stage is idle.
+ * Used after a request is auto-approved or the host approves a pending song,
+ * so the first song in an empty queue begins playing without an extra tap.
+ */
+export function autoStartIdleStage(state: HostState, groupNumber: number, now: number = Date.now()): HostState {
+  return playNextApproved(state, now, groupNumber);
+}
+
+/**
+ * Applies the same empty-stage autoplay rule to every one of the 10 stages.
+ * Stages that already have a playing song are left untouched.
+ */
+export function autoStartIdleStages(state: HostState, now: number = Date.now()): HostState {
+  let next = state;
+  for (const group of state.groups) {
+    next = autoStartIdleStage(next, group.groupNumber, now);
+  }
+  return next;
+}
+
 /* ------------------------------------------------------------------ */
 /* Queue reordering (per group + status)                               */
 /* ------------------------------------------------------------------ */

@@ -8,9 +8,7 @@ import {
   Pause,
   Play,
   Power,
-  ShieldAlert,
   SkipForward,
-  Sparkles,
   TriangleAlert,
   Volume2,
   VolumeX,
@@ -440,55 +438,6 @@ function StageView({
                     <span className="block text-[10px] text-violet-200">{t("stage.audioSub")}</span>
                   </span>
                 </button>
-
-                {/* Notice card */}
-                <div className="w-full max-w-[680px] rounded-[22px] border border-white/10 bg-[#100b18]/82 p-4 shadow-[0_24px_80px_rgba(0,0,0,0.55)] backdrop-blur-xl sm:p-6">
-                  <div className="flex items-center gap-3">
-                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-amber-400/35 bg-amber-400/10 text-amber-300">
-                      <ShieldAlert size={19} />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="font-display text-lg leading-tight font-semibold text-white sm:text-xl">
-                          {t("stage.warnTitle")}
-                        </h2>
-                        <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[9px] font-bold tracking-[0.14em] text-slate-300 uppercase">
-                          {t("stage.cardBadge")}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-[11px] text-slate-400">{t("stage.warnSubtitle")}</p>
-                    </div>
-                  </div>
-
-                  <div className="my-4 h-px bg-white/10" />
-
-                  <div className="rounded-2xl border border-amber-400/25 bg-amber-400/[0.07] px-3.5 py-3 text-[12.5px] leading-relaxed text-slate-200 sm:text-[13px]">
-                    <span className="font-bold text-amber-300">{t("stage.warnLeadLabel")} </span>
-                    {t("stage.warnLead")}
-                  </div>
-
-                  <div className="mt-2.5 space-y-2.5">
-                    <div className="flex items-start gap-2.5 rounded-2xl border border-white/10 bg-white/[0.035] px-3.5 py-3">
-                      <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-violet-300" />
-                      <p className="text-[12.5px] leading-relaxed text-slate-300">
-                        <strong className="font-semibold text-white">{t("stage.warnBullet1Title")}</strong>{" "}
-                        {t("stage.warnBullet1Body")}
-                      </p>
-                    </div>
-                    <div className="flex items-start gap-2.5 rounded-2xl border border-white/10 bg-white/[0.035] px-3.5 py-3">
-                      <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-violet-300" />
-                      <p className="text-[12.5px] leading-relaxed text-slate-300">
-                        <strong className="font-semibold text-white">{t("stage.warnBullet2Title")}</strong>{" "}
-                        {t("stage.warnBullet2Body")}
-                      </p>
-                    </div>
-                  </div>
-
-                  <p className="mt-4 flex items-start justify-center gap-1.5 text-center text-[11px] leading-relaxed text-slate-400">
-                    <Sparkles size={13} className="mt-0.5 shrink-0 text-violet-300" />
-                    {t("stage.warnFooter")}
-                  </p>
-                </div>
 
                 {approved.length > 0 && (
                   <button type="button" onClick={onNext} className="btn btn-primary animate-fade-up px-5 py-2.5">

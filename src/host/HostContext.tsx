@@ -19,6 +19,7 @@ import { loadHostState, parseBackup, saveHostState, serializeBackup } from "../d
 import { GROUP_COUNT } from "../db/schema";
 import {
   advanceQueue,
+  autoStartIdleStages,
   applyPresence,
   approveItem,
   approvedItems,
@@ -106,7 +107,7 @@ interface HostContextValue {
 const HostContext = createContext<HostContextValue | null>(null);
 
 export function HostProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<HostState>(() => loadHostState());
+  const [state, setState] = useState<HostState>(() => autoStartIdleStages(loadHostState(), Date.now()));
   const stateRef = useRef(state);
   const [status, setStatus] = useState<HostConnStatus>("connecting");
   const [guests, setGuests] = useState<PresenceGuest[]>([]);
@@ -146,12 +147,17 @@ export function HostProvider({ children }: { children: ReactNode }) {
     }, 4500);
   }, []);
 
-  /** Single write path: ref, React state and localStorage always agree. */
+  /**
+   * Single write path: ref, React state and localStorage always agree.
+   * Every stage follows the same rule: when it has nothing playing and an
+   * approved song is first in its queue, that song starts automatically.
+   */
   const commit = useCallback((next: HostState) => {
-    if (next === stateRef.current) return;
-    stateRef.current = next;
-    setState(next);
-    saveHostState(next);
+    const settled = autoStartIdleStages(next, Date.now());
+    if (settled === stateRef.current) return;
+    stateRef.current = settled;
+    setState(settled);
+    saveHostState(settled);
   }, []);
 
   const handleGuestRequest = useCallback(

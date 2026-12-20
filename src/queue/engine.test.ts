@@ -1,5 +1,6 @@
 ﻿import { describe, expect, it } from "vitest";
 import {
+  autoStartIdleStages,
   advanceQueue,
   applyPresence,
   approveItem,
@@ -448,6 +449,87 @@ describe("queue reordering and 10 independent stages", () => {
 
     const snapshot = buildPublicSnapshot(endStage(multi, 1), [], null, { 1: null, 2: null });
     expect(snapshot.nearEndByGroup).toEqual({ 1: null, 2: null });
+  });
+});
+
+describe("autoplay on idle stages", () => {
+  it("starts the first approved song when a stage is idle and leaves later ones queued", () => {
+    const a = expectOk(
+      requestSong(createInitialState(NOW), input({ video: video({ youtubeVideoId: "aaaaaaaaaaa", songTitle: "A" }) }), NOW),
+    );
+    const b = expectOk(
+      requestSong(a.state, input({ video: video({ youtubeVideoId: "bbbbbbbbbbb", songTitle: "B" }) }), NOW + 1000),
+    );
+    const started = autoStartIdleStages(b.state, NOW + 2000);
+    expect(playingItem(started.queue, 1)?.songTitle).toBe("A");
+    expect(approvedItems(started.queue, 1).map((item) => item.songTitle)).toEqual(["B"]);
+    expect(started.queue.find((item) => item.id === a.item.id)?.startedAt).toBe(new Date(NOW + 2000).toISOString());
+    expect(started.logs.at(-1)?.logType).toBe("song_played");
+    // Running it again while the song plays is a no-op.
+    expect(autoStartIdleStages(started, NOW + 3000)).toBe(started);
+  });
+
+  it("does nothing when only pending songs exist or the queue is empty", () => {
+    const empty = createInitialState(NOW);
+    expect(autoStartIdleStages(empty, NOW)).toBe(empty);
+    const off = withAutoApproveOff(empty);
+    const pending = expectOk(requestSong(off, input(), NOW));
+    expect(autoStartIdleStages(pending.state, NOW + 1000)).toBe(pending.state);
+    const afterApprove = autoStartIdleStages(approveItem(pending.state, pending.item.id, NOW + 2000), NOW + 2500);
+    expect(playingItem(afterApprove.queue, 1)?.id).toBe(pending.item.id);
+  });
+
+  it("picks the first approved song in queue order after reordering", () => {
+    const a = expectOk(
+      requestSong(createInitialState(NOW), input({ video: video({ youtubeVideoId: "aaaaaaaaaaa", songTitle: "A" }) }), NOW),
+    );
+    const b = expectOk(
+      requestSong(a.state, input({ video: video({ youtubeVideoId: "bbbbbbbbbbb", songTitle: "B" }) }), NOW + 1000),
+    );
+    const reordered = reorderQueueGroup(b.state, 1, "approved", [b.item.id, a.item.id], NOW + 1500);
+    const started = autoStartIdleStages(reordered, NOW + 2000);
+    expect(playingItem(started.queue, 1)?.songTitle).toBe("B");
+    expect(approvedItems(started.queue, 1).map((item) => item.songTitle)).toEqual(["A"]);
+  });
+
+  it("applies the same rule independently to all 10 stages", () => {
+    let state = createInitialState(NOW);
+    for (let group = 1; group <= 10; group += 1) {
+      const first = expectOk(
+        requestSong(
+          state,
+          input({
+            groupNumber: group,
+            clientId: `guest_${group}`,
+            video: video({ youtubeVideoId: `${String(group).padStart(2, "0")}a${"x".repeat(8)}`, songTitle: `G${group}-A` }),
+          }),
+          NOW + group * 1000,
+        ),
+      );
+      const second = expectOk(
+        requestSong(
+          first.state,
+          input({
+            groupNumber: group,
+            clientId: `guest_${group}`,
+            video: video({ youtubeVideoId: `${String(group).padStart(2, "0")}b${"x".repeat(8)}`, songTitle: `G${group}-B` }),
+          }),
+          NOW + group * 1000 + 500,
+        ),
+      );
+      state = second.state;
+    }
+    const started = autoStartIdleStages(state, NOW + 60_000);
+    for (let group = 1; group <= 10; group += 1) {
+      expect(playingItem(started.queue, group)?.songTitle).toBe(`G${group}-A`);
+      expect(approvedItems(started.queue, group).map((item) => item.songTitle)).toEqual([`G${group}-B`]);
+    }
+    // Advancing one stage does not disturb any other stage.
+    const afterStage1 = advanceQueue(started, "ended", NOW + 200_000, 1);
+    expect(playingItem(afterStage1.queue, 1)?.songTitle).toBe("G1-B");
+    for (let group = 2; group <= 10; group += 1) {
+      expect(playingItem(afterStage1.queue, group)?.songTitle).toBe(`G${group}-A`);
+    }
   });
 });
 
