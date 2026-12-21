@@ -22,6 +22,8 @@ import {
   type PlayerPlaybackState,
 } from "../components/YouTubePlayer";
 import { KaraokeLyrics } from "../components/KaraokeLyrics";
+import { FloatingReactionsLayer } from "../components/FloatingReaction";
+import type { GuestFloatingReaction } from "../guest/types";
 import { formatDuration } from "../lib/format";
 import type { QueueItemRow } from "../db/types";
 import { GROUP_COUNT } from "../db/schema";
@@ -59,6 +61,7 @@ function StagePanel({ groupNumber, active }: { groupNumber: number; active: bool
     playPrevious,
     handleVideoEnded,
     subscribeStageCommand,
+    subscribeStageReaction,
     reportStagePlayback,
   } = useHost();
   const playing = useMemo(() => playingItem(state.queue, groupNumber), [state.queue, groupNumber]);
@@ -75,6 +78,7 @@ function StagePanel({ groupNumber, active }: { groupNumber: number; active: bool
   const [isPlaying, setIsPlaying] = useState(false);
   const [volume, setVolume] = useState(() => loadVolume());
   const [muted, setMuted] = useState(false);
+  const [floatingReactions, setFloatingReactions] = useState<GuestFloatingReaction[]>([]);
 
   const controlsRef = useRef<PlayerControls | null>(null);
   const volumeRef = useRef(volume);
@@ -219,6 +223,18 @@ function StagePanel({ groupNumber, active }: { groupNumber: number; active: bool
     [subscribeStageCommand, groupNumber, handleTogglePlay, handleNext, handlePrevious, applyVolume],
   );
 
+  const removeFloatingReaction = useCallback((id: string) => {
+    setFloatingReactions((list) => list.filter((item) => item.id !== id));
+  }, []);
+
+  useEffect(
+    () =>
+      subscribeStageReaction(groupNumber, (reaction) => {
+        setFloatingReactions((list) => [...list.slice(-15), reaction]);
+      }),
+    [subscribeStageReaction, groupNumber],
+  );
+
   // ---- Mirror live player state to phones (about once a second) ----------
   const playbackRef = useRef({ elapsed: 0, duration: 0, isPlaying: false, volume: 85, muted: false });
   const lastReportAtRef = useRef(0);
@@ -309,6 +325,8 @@ function StagePanel({ groupNumber, active }: { groupNumber: number; active: bool
       onNearEndToast={() => pushToast(t("stage.nearEndToast", { n: groupNumber }), "warn")}
       remainingSeconds={remainingSeconds}
       nearEndActive={nearEndActive}
+      floatingReactions={floatingReactions}
+      onReactionDone={removeFloatingReaction}
       />
     </div>
   );
@@ -358,6 +376,8 @@ interface StageViewProps {
   onNearEndToast: () => void;
   remainingSeconds: number;
   nearEndActive: boolean;
+  floatingReactions: GuestFloatingReaction[];
+  onReactionDone: (id: string) => void;
 }
 
 function StageView({
@@ -389,6 +409,8 @@ function StageView({
   onNearEndToast,
   remainingSeconds,
   nearEndActive,
+  floatingReactions,
+  onReactionDone,
 }: StageViewProps) {
   const [lyricsOpen, setLyricsOpen] = useState(false);
 
@@ -683,6 +705,15 @@ function StageView({
           <SkipForward size={15} />
         </button>
       </div>
+
+      {/* Floating emoji relayed from guest phones */}
+      {!standby && (
+        <FloatingReactionsLayer
+          items={floatingReactions}
+          onDone={onReactionDone}
+          className="pointer-events-none absolute inset-0 z-[35] overflow-hidden"
+        />
+      )}
     </div>
   );
 }

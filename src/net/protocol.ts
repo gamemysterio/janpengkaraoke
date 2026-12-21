@@ -43,6 +43,7 @@ export type HostToGuestMessage =
       kind: "REACTION";
       emoji: string;
       clientName: string;
+      groupNumber?: number;
       id: string;
     };
 

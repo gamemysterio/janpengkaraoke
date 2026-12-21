@@ -53,7 +53,7 @@ import { GuestNowPlaying } from "../guest/GuestNowPlaying";
 import { GuestSongsTab } from "../guest/GuestSongsTab";
 import { GuestQueueTab } from "../guest/GuestQueueTab";
 import { GuestControlsTab } from "../guest/GuestControlsTab";
-import { FloatingReaction } from "../guest/FloatingReaction";
+import { FloatingReactionsLayer } from "../components/FloatingReaction";
 import type { GuestFloatingReaction, GuestSongMeta } from "../guest/types";
 
 const HOST_ID_PATTERN = /^[A-Za-z0-9_-]{4,64}$/;
@@ -274,7 +274,12 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
               setSnapshot(data.state);
             } else if (data.kind === "NOTICE") {
               noticeTranslatorRef.current(data);
-            } else if (data.kind === "REACTION" && typeof data.id === "string" && isGuestReaction(data.emoji)) {
+            } else if (
+              data.kind === "REACTION" &&
+              typeof data.id === "string" &&
+              isGuestReaction(data.emoji) &&
+              (data.groupNumber === undefined || data.groupNumber === groupNumber)
+            ) {
               const incoming: GuestFloatingReaction = {
                 id: data.id,
                 emoji: data.emoji,
@@ -725,11 +730,7 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
       )}
 
       {/* Floating emoji relayed by the host */}
-      <div className="pointer-events-none fixed inset-0 z-50 overflow-hidden" aria-hidden="true">
-        {floatingReactions.map((item) => (
-          <FloatingReaction key={item.id} item={item} onDone={removeFloatingReaction} />
-        ))}
-      </div>
+      <FloatingReactionsLayer items={floatingReactions} onDone={removeFloatingReaction} />
 
       {/* Lyrics sheet for any song picked from search / recommendations */}
       {lyricsSong && (

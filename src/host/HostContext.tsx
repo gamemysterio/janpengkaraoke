@@ -16,6 +16,7 @@ import type {
   QueueItemRow,
   VideoInfo,
 } from "../db/types";
+import type { GuestFloatingReaction } from "../guest/types";
 import { loadHostState, parseBackup, saveHostState, serializeBackup } from "../db/localDb";
 import { GROUP_COUNT } from "../db/schema";
 import {
@@ -102,6 +103,8 @@ interface HostContextValue {
   dismissToast: (id: number) => void;
   /** Stage panels subscribe here so a guest phone can drive their player. */
   subscribeStageCommand: (groupNumber: number, handler: (command: StageCommand) => void) => () => void;
+  /** Stage panels subscribe here to render floating reactions for their group. */
+  subscribeStageReaction: (groupNumber: number, handler: (reaction: GuestFloatingReaction) => void) => () => void;
   /** Each stage reports its live player state so guest phones can mirror it. */
   reportStagePlayback: (groupNumber: number, state: PublicPlaybackState) => void;
   renameHost: (name: string) => void;
@@ -137,6 +140,7 @@ export function HostProvider({ children }: { children: ReactNode }) {
   const toastSeq = useRef(0);
   const [playbackByGroup, setPlaybackByGroup] = useState<Record<number, PublicPlaybackState>>({});
   const stageCommandListeners = useRef<Map<number, Set<(command: StageCommand) => void>>>(new Map());
+  const stageReactionListeners = useRef<Map<number, Set<(reaction: GuestFloatingReaction) => void>>>(new Map());
 
   const setActiveGroup = useCallback((groupNumber: number) => {
     const safe = Math.min(GROUP_COUNT, Math.max(1, Math.trunc(groupNumber) || 1));
@@ -185,6 +189,26 @@ export function HostProvider({ children }: { children: ReactNode }) {
     const listeners = stageCommandListeners.current.get(groupNumber);
     if (!listeners) return;
     for (const listener of listeners) listener(command);
+  }, []);
+
+  const subscribeStageReaction = useCallback(
+    (groupNumber: number, handler: (reaction: GuestFloatingReaction) => void) => {
+      const listeners = stageReactionListeners.current;
+      const set = listeners.get(groupNumber) ?? new Set();
+      set.add(handler);
+      listeners.set(groupNumber, set);
+      return () => {
+        set.delete(handler);
+        if (set.size === 0) listeners.delete(groupNumber);
+      };
+    },
+    [],
+  );
+
+  const dispatchStageReaction = useCallback((groupNumber: number, reaction: GuestFloatingReaction) => {
+    const listeners = stageReactionListeners.current.get(groupNumber);
+    if (!listeners) return;
+    for (const listener of listeners) listener(reaction);
   }, []);
 
   const reportStagePlayback = useCallback((groupNumber: number, next: PublicPlaybackState) => {
@@ -281,19 +305,25 @@ export function HostProvider({ children }: { children: ReactNode }) {
       }
 
       if (data.kind === "REACTION" && isGuestReaction(data.emoji)) {
-        pushToast(`${from.clientName} ${data.emoji}`, "info");
+        const id = `r-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        dispatchStageReaction(from.group, {
+          id,
+          emoji: data.emoji,
+          clientName: from.clientName,
+        });
         relayRef.current?.send({
           type: "BROADCAST",
           data: {
             kind: "REACTION",
             emoji: data.emoji,
             clientName: from.clientName,
-            id: `r-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            groupNumber: from.group,
+            id,
           } satisfies HostToGuestMessage,
         });
       }
     },
-    [commit, dispatchStageCommand, pushToast],
+    [commit, dispatchStageCommand, dispatchStageReaction],
   );
 
   // ---- Relay connection (host owns the channel) -------------------------
@@ -536,6 +566,7 @@ export function HostProvider({ children }: { children: ReactNode }) {
       pushToast,
       dismissToast,
       subscribeStageCommand,
+      subscribeStageReaction,
       reportStagePlayback,
       renameHost,
       updateSettings,
@@ -578,6 +609,7 @@ export function HostProvider({ children }: { children: ReactNode }) {
       pushToast,
       dismissToast,
       subscribeStageCommand,
+      subscribeStageReaction,
       reportStagePlayback,
       renameHost,
       updateSettings,
