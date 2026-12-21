@@ -295,6 +295,8 @@ test("http: new format endpoints (parse-video, url lookup, QR PNG, detailed heal
   const detailed = await fetch(`${env.base}/api/health/detailed`).then((response) => response.json());
   assert.equal(detailed.ok, true);
   assert.equal(detailed.features.qrPng, true);
+  assert.ok(detailed.features.lyricsSources.includes("lrclib"));
+  assert.ok(detailed.features.lyricsSync.includes("yrc"));
   assert.ok(Array.isArray(detailed.features.videoFormats));
   assert.equal(typeof detailed.relay.channels, "number");
 
@@ -351,6 +353,26 @@ test("http: search endpoint validates query and mode before calling YouTube", as
   const badMode = await fetch(`${env.base}/api/yt-search?q=funk&mode=remix`);
   assert.equal(badMode.status, 400);
   assert.deepEqual(await badMode.json(), { ok: false, error: "SEARCH_MODE_INVALID" });
+});
+
+test("http: lyrics endpoint validates input before calling upstream sources", async (t) => {
+  const env = await startServer(t);
+
+  const empty = await fetch(`${env.base}/api/lyrics`);
+  assert.equal(empty.status, 400);
+  assert.deepEqual(await empty.json(), { ok: false, error: "LYRICS_QUERY_INVALID" });
+
+  const longQuery = await fetch(`${env.base}/api/lyrics?q=${"a".repeat(141)}`);
+  assert.equal(longQuery.status, 400);
+  assert.deepEqual(await longQuery.json(), { ok: false, error: "LYRICS_QUERY_INVALID" });
+
+  const longTitle = await fetch(`${env.base}/api/lyrics?title=${"a".repeat(201)}`);
+  assert.equal(longTitle.status, 400);
+  assert.deepEqual(await longTitle.json(), { ok: false, error: "LYRICS_QUERY_INVALID" });
+
+  const badVideo = await fetch(`${env.base}/api/lyrics?videoId=bad`);
+  assert.equal(badVideo.status, 400);
+  assert.deepEqual(await badVideo.json(), { ok: false, error: "VIDEO_ID_INVALID" });
 });
 
 test("search: query normalisation, karaoke detection and result extraction", () => {

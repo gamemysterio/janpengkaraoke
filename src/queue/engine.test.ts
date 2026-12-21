@@ -15,6 +15,7 @@ import {
   playNextApproved,
   playingItem,
   rejectItem,
+  replayPreviousSong,
   reorderQueueGroup,
   requestSong,
   rotateGroupToken,
@@ -536,6 +537,102 @@ describe("autoplay on idle stages", () => {
 function endStage(state: HostState, groupNumber: number): HostState {
   return advanceQueue(state, "ended", NOW + 200_000, groupNumber);
 }
+
+describe("replayPreviousSong (guest previous button)", () => {
+  it("is a no-op when the group has no completed song", () => {
+    const empty = createInitialState(NOW);
+    expect(replayPreviousSong(empty, 1, NOW)).toBe(empty);
+
+    // A rejected request is history, but it was never performed and must not be replayed.
+    const off = withAutoApproveOff(empty);
+    const pending = expectOk(requestSong(off, input(), NOW));
+    const rejected = rejectItem(pending.state, pending.item.id, NOW + 1000);
+    expect(replayPreviousSong(rejected, 1, NOW + 2000)).toBe(rejected);
+  });
+
+  it("brings back the last completed song, finishes the current one and keeps the up-next queue", () => {
+    const a = expectOk(
+      requestSong(createInitialState(NOW), input({ video: video({ youtubeVideoId: "aaaaaaaaaaa", songTitle: "A" }) }), NOW),
+    );
+    const startedA = autoStartIdleStages(a.state, NOW + 1000);
+    const b = expectOk(
+      requestSong(startedA, input({ video: video({ youtubeVideoId: "bbbbbbbbbbb", songTitle: "B" }) }), NOW + 2000),
+    );
+    const playingB = advanceQueue(b.state, "ended", NOW + 200_000, 1);
+    const c = expectOk(
+      requestSong(playingB, input({ video: video({ youtubeVideoId: "ccccccccccc", songTitle: "C" }) }), NOW + 300_000),
+    );
+    expect(playingItem(c.state.queue, 1)?.songTitle).toBe("B");
+    expect(approvedItems(c.state.queue, 1).map((item) => item.songTitle)).toEqual(["C"]);
+
+    const backToA = replayPreviousSong(c.state, 1, NOW + 400_000);
+    expect(playingItem(backToA.queue, 1)?.songTitle).toBe("A");
+    expect(backToA.queue.find((item) => item.id === a.item.id)?.finishedAt).toBeNull();
+    expect(backToA.queue.find((item) => item.id === a.item.id)?.startedAt).toBe(new Date(NOW + 400_000).toISOString());
+    expect(backToA.queue.find((item) => item.id === b.item.id)?.status).toBe("completed");
+    expect(approvedItems(backToA.queue, 1).map((item) => item.songTitle)).toEqual(["C"]);
+    expect(playingItem(backToA.queue, 1)?.id).not.toBe(b.item.id);
+
+    // Pressing previous again toggles back to B, which is now the latest finished song.
+    const backToB = replayPreviousSong(backToA, 1, NOW + 500_000);
+    expect(playingItem(backToB.queue, 1)?.songTitle).toBe("B");
+    expect(backToB.queue.find((item) => item.id === a.item.id)?.status).toBe("completed");
+    expect(backToB.logs.at(-1)?.logType).toBe("song_played");
+  });
+
+  it("goes back to the most recently completed song when several songs have already finished", () => {
+    let state = createInitialState(NOW);
+    const ids = ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"];
+    for (let index = 0; index < ids.length; index += 1) {
+      const start = NOW + index * 300_000;
+      const requested = expectOk(
+        requestSong(
+          state,
+          input({ video: video({ youtubeVideoId: ids[index], songTitle: `T${index + 1}` }) }),
+          start + 5_000,
+        ),
+      );
+      state = autoStartIdleStages(requested.state, start + 6_000);
+      if (index < ids.length - 1) state = advanceQueue(state, "ended", start + 200_000, 1);
+    }
+    expect(playingItem(state.queue, 1)?.songTitle).toBe("T4");
+    expect(historyItems(state.queue, 1).filter((item) => item.status === "completed").map((item) => item.songTitle)).toEqual([
+      "T3",
+      "T2",
+      "T1",
+    ]);
+
+    const rewound = replayPreviousSong(state, 1, NOW + 1_500_000);
+    expect(playingItem(rewound.queue, 1)?.songTitle).toBe("T3");
+    expect(rewound.queue.find((item) => item.songTitle === "T4")?.status).toBe("completed");
+    expect(rewound.queue.find((item) => item.songTitle === "T1")?.status).toBe("completed");
+  });
+
+  it("only touches the requested group's stage", () => {
+    const g1 = expectOk(
+      requestSong(createInitialState(NOW), input({ groupNumber: 1, video: video({ youtubeVideoId: "aaaaaaaaaaa", songTitle: "G1-A" }) }), NOW),
+    );
+    const s1 = autoStartIdleStages(g1.state, NOW + 1000);
+    const g1b = expectOk(
+      requestSong(s1, input({ groupNumber: 1, video: video({ youtubeVideoId: "bbbbbbbbbbb", songTitle: "G1-B" }) }), NOW + 2000),
+    );
+    const s2 = advanceQueue(g1b.state, "ended", NOW + 200_000, 1);
+    const g2 = expectOk(
+      requestSong(s2, input({ groupNumber: 2, clientId: "guest_2", video: video({ youtubeVideoId: "ccccccccccc", songTitle: "G2-A" }) }), NOW + 300_000),
+    );
+    // Group 2 has no finished song, so its own previous press does nothing.
+    const both = autoStartIdleStages(g2.state, NOW + 350_000);
+    expect(playingItem(both.queue, 2)?.songTitle).toBe("G2-A");
+    expect(replayPreviousSong(both, 2, NOW + 400_000)).toBe(both);
+
+    const rewound = replayPreviousSong(both, 1, NOW + 400_000);
+    expect(playingItem(rewound.queue, 1)?.songTitle).toBe("G1-A");
+    expect(playingItem(rewound.queue, 2)?.songTitle).toBe("G2-A");
+    const snapshot = buildPublicSnapshot(rewound, [], null, { 1: null, 2: null });
+    expect(snapshot.queue.find((item) => item.songTitle === "G1-A")?.status).toBe("playing");
+    expect(snapshot.queue.find((item) => item.songTitle === "G2-A")?.status).toBe("playing");
+  });
+});
 
 describe("localStorage snapshot parsing", () => {
   it("round-trips an exported backup", () => {

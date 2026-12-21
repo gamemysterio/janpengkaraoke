@@ -6,6 +6,13 @@ import { fileURLToPath } from "node:url";
 import QRCode from "qrcode";
 import { createRelay } from "./relay.mjs";
 import { lookupVideo, MetadataError } from "./metadata.mjs";
+import {
+  lookupLyrics,
+  LyricsError,
+  LYRICS_ARTIST_MAX,
+  LYRICS_QUERY_MAX,
+  LYRICS_TITLE_MAX,
+} from "./lyrics.mjs";
 import { normalizeSearchMode, normalizeSearchQuery, searchYouTube, SEARCH_QUERY_MAX, SearchError } from "./search.mjs";
 import { canonicalYouTubeUrl, extractYouTubeId, formatDurationText } from "./youtube-url.mjs";
 import { logger } from "./logger.mjs";
@@ -98,6 +105,7 @@ export function createAppServer({
   const limiters = {
     status: createRateLimiter({ limit: 120, windowMs: 60_000 }),
     search: createRateLimiter({ limit: 60, windowMs: 60_000 }),
+    lyrics: createRateLimiter({ limit: 40, windowMs: 60_000 }),
     parse: createRateLimiter({ limit: 180, windowMs: 60_000 }),
     qr: createRateLimiter({ limit: 120, windowMs: 60_000 }),
   };
@@ -149,6 +157,8 @@ export function createAppServer({
       features: {
         videoFormats: ["video_id", "youtube_url", "youtu.be", "shorts", "embed", "live", "music.youtube"],
         searchModes: ["normal", "karaoke"],
+        lyricsSources: ["lrclib", "netease", "lyricsovh"],
+        lyricsSync: ["lrc", "yrc"],
         qrPng: true,
         websocketPing: true,
       },
@@ -269,6 +279,65 @@ export function createAppServer({
         return;
       }
       res.status(502).json({ ok: false, error: "SEARCH_UNAVAILABLE" });
+    }
+  });
+
+  // ---- Synced / plain lyrics for the stage ---------------------------------
+  app.get("/api/lyrics", async (req, res) => {
+    if (!enforceLimit(limiters.lyrics, req, res)) return;
+    const query = String(req.query.q ?? req.query.query ?? "").trim();
+    let title = String(req.query.title ?? "").trim();
+    let artist = String(req.query.artist ?? "").trim();
+    let durationSeconds = Number(req.query.duration ?? req.query.durationSeconds ?? 0);
+    const videoId = String(req.query.videoId ?? req.query.video_id ?? "").trim();
+
+    if (query.length > LYRICS_QUERY_MAX) {
+      res.status(400).json({ ok: false, error: "LYRICS_QUERY_INVALID" });
+      return;
+    }
+    if (!query && title.length > LYRICS_TITLE_MAX) {
+      res.status(400).json({ ok: false, error: "LYRICS_QUERY_INVALID" });
+      return;
+    }
+    if (!query && !title && !videoId) {
+      res.status(400).json({ ok: false, error: "LYRICS_QUERY_INVALID" });
+      return;
+    }
+    if (artist.length > LYRICS_ARTIST_MAX) artist = artist.slice(0, LYRICS_ARTIST_MAX);
+
+    // The stage normally sends title/artist/duration from the playing row;
+    // with only a video id we fill them in from YouTube metadata first.
+    if (!query && !title && videoId) {
+      try {
+        const video = await lookupVideo(videoId);
+        title = video.title;
+        artist = artist || video.artistName;
+        if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) durationSeconds = video.durationSeconds;
+      } catch (error) {
+        if (error instanceof MetadataError) {
+          const status = error.code === "VIDEO_ID_INVALID" ? 400 : error.code === "VIDEO_UNAVAILABLE" ? 404 : 502;
+          res.status(status).json({ ok: false, error: error.code });
+          return;
+        }
+        res.status(502).json({ ok: false, error: "METADATA_UNAVAILABLE" });
+        return;
+      }
+    }
+    if (!query && !title) {
+      res.status(400).json({ ok: false, error: "LYRICS_QUERY_INVALID" });
+      return;
+    }
+
+    try {
+      const payload = await lookupLyrics({ title, artist, durationSeconds, query });
+      res.json({ ok: true, ...payload });
+    } catch (error) {
+      if (error instanceof LyricsError) {
+        const status = error.code === "LYRICS_QUERY_INVALID" ? 400 : 502;
+        res.status(status).json({ ok: false, error: error.code });
+        return;
+      }
+      res.status(502).json({ ok: false, error: "LYRICS_UNAVAILABLE" });
     }
   });
 

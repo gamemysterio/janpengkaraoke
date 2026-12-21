@@ -14,7 +14,7 @@
     "start": "node --env-file-if-exists=.env server/index.mjs",
     "typecheck": "tsc --noEmit",
     "icons": "node scripts/generate-icons.mjs",
-    "test": "vitest run && node --test tests/relay.test.mjs",
+    "test": "vitest run && node --test tests/relay.test.mjs tests/lyrics.test.mjs",
     "cap:sync": "npm run build && cap sync",
     "cap:android": "npm run cap:sync && cap open android"
   },

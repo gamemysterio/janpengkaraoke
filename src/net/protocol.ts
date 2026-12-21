@@ -4,10 +4,31 @@ import type { PresenceGuest, PublicSnapshot, VideoInfo } from "../db/types";
 /* Shared message shapes for the WebSocket relay (src + server)        */
 /* ------------------------------------------------------------------ */
 
-export type GuestToHostMessage = {
-  kind: "REQUEST";
-  video: VideoInfo;
-};
+export type GuestStageAction = "toggle" | "next" | "previous" | "volume";
+
+export const GUEST_REACTIONS = ["👏", "🔥", "🎉", "❤️", "😂", "🎆", "🕺", "💯"] as const;
+
+export type GuestReaction = (typeof GUEST_REACTIONS)[number];
+
+export function isGuestReaction(value: unknown): value is GuestReaction {
+  return typeof value === "string" && (GUEST_REACTIONS as readonly string[]).includes(value);
+}
+
+export type GuestToHostMessage =
+  | {
+      kind: "REQUEST";
+      video: VideoInfo;
+    }
+  | {
+      kind: "CONTROL";
+      action: GuestStageAction;
+      /** 0-100 for the volume action. */
+      value?: number;
+    }
+  | {
+      kind: "REACTION";
+      emoji: string;
+    };
 
 export type HostToGuestMessage =
   | { kind: "STATE"; state: PublicSnapshot }
@@ -17,6 +38,12 @@ export type HostToGuestMessage =
       title?: string;
       reason?: string;
       params?: Record<string, string | number>;
+    }
+  | {
+      kind: "REACTION";
+      emoji: string;
+      clientName: string;
+      id: string;
     };
 
 export type ClientHello =

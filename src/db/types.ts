@@ -136,6 +136,15 @@ export interface PublicQueueItem {
   startedAt: string | null;
 }
 
+/** Live player state reported by each stage and mirrored to guest phones. */
+export interface PublicPlaybackState {
+  elapsed: number;
+  duration: number;
+  isPlaying: boolean;
+  volume: number;
+  muted: boolean;
+}
+
 /** Host -> every guest after each state change. */
 export interface PublicSnapshot {
   hostName: string;
@@ -149,5 +158,7 @@ export interface PublicSnapshot {
   nearEndItemId: string | null;
   /** Per-table near-end marker so each of the 10 stages warns independently. */
   nearEndByGroup?: Record<number, string | null>;
+  /** Transient playback position/volume, one entry per stage. */
+  playbackByGroup?: Record<number, PublicPlaybackState>;
   updatedAt: string;
 }

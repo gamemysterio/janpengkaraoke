@@ -12,6 +12,7 @@ import type {
   HostSettings,
   HostState,
   PresenceGuest,
+  PublicPlaybackState,
   QueueItemRow,
   VideoInfo,
 } from "../db/types";
@@ -32,6 +33,7 @@ import {
   playingItem,
   rejectItem,
   renameHost as renameHostInState,
+  replayPreviousSong,
   reorderQueueGroup,
   requestSong,
   rotateGroupToken,
@@ -39,7 +41,13 @@ import {
   updateSettings as updateSettingsInState,
 } from "../queue/engine";
 import { openRelay, resolveRelayUrl, type RelayHandle } from "../net/relayClient";
-import type { GuestToHostMessage, HostToGuestMessage, ServerMessage } from "../net/protocol";
+import {
+  isGuestReaction,
+  type GuestStageAction,
+  type GuestToHostMessage,
+  type HostToGuestMessage,
+  type ServerMessage,
+} from "../net/protocol";
 import { buildJoinUrl } from "../lib/links";
 import { formatTimestampForFile } from "../lib/format";
 
@@ -62,6 +70,11 @@ export interface ToastItem {
   id: number;
   text: string;
   tone: "ok" | "info" | "warn" | "error";
+}
+
+export interface StageCommand {
+  action: GuestStageAction;
+  value?: number;
 }
 
 interface HostContextValue {
@@ -87,12 +100,17 @@ interface HostContextValue {
   toasts: ToastItem[];
   pushToast: (text: string, tone?: ToastItem["tone"]) => void;
   dismissToast: (id: number) => void;
+  /** Stage panels subscribe here so a guest phone can drive their player. */
+  subscribeStageCommand: (groupNumber: number, handler: (command: StageCommand) => void) => () => void;
+  /** Each stage reports its live player state so guest phones can mirror it. */
+  reportStagePlayback: (groupNumber: number, state: PublicPlaybackState) => void;
   renameHost: (name: string) => void;
   updateSettings: (patch: Partial<HostSettings>) => void;
   approve: (id: string) => void;
   reject: (id: string) => void;
   playNow: (id: string) => void;
   playNext: (groupNumber?: number) => void;
+  playPrevious: (groupNumber?: number) => void;
   skipCurrent: (groupNumber?: number) => void;
   handleVideoEnded: (groupNumber?: number) => void;
   markNearEnd: (id: string, groupNumber?: number) => void;
@@ -117,6 +135,8 @@ export function HostProvider({ children }: { children: ReactNode }) {
   const relayRef = useRef<RelayHandle | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastSeq = useRef(0);
+  const [playbackByGroup, setPlaybackByGroup] = useState<Record<number, PublicPlaybackState>>({});
+  const stageCommandListeners = useRef<Map<number, Set<(command: StageCommand) => void>>>(new Map());
 
   const setActiveGroup = useCallback((groupNumber: number) => {
     const safe = Math.min(GROUP_COUNT, Math.max(1, Math.trunc(groupNumber) || 1));
@@ -147,6 +167,43 @@ export function HostProvider({ children }: { children: ReactNode }) {
     }, 4500);
   }, []);
 
+  const subscribeStageCommand = useCallback(
+    (groupNumber: number, handler: (command: StageCommand) => void) => {
+      const listeners = stageCommandListeners.current;
+      const set = listeners.get(groupNumber) ?? new Set();
+      set.add(handler);
+      listeners.set(groupNumber, set);
+      return () => {
+        set.delete(handler);
+        if (set.size === 0) listeners.delete(groupNumber);
+      };
+    },
+    [],
+  );
+
+  const dispatchStageCommand = useCallback((groupNumber: number, command: StageCommand) => {
+    const listeners = stageCommandListeners.current.get(groupNumber);
+    if (!listeners) return;
+    for (const listener of listeners) listener(command);
+  }, []);
+
+  const reportStagePlayback = useCallback((groupNumber: number, next: PublicPlaybackState) => {
+    setPlaybackByGroup((previous) => {
+      const current = previous[groupNumber];
+      if (
+        current &&
+        current.elapsed === next.elapsed &&
+        current.duration === next.duration &&
+        current.isPlaying === next.isPlaying &&
+        current.volume === next.volume &&
+        current.muted === next.muted
+      ) {
+        return previous;
+      }
+      return { ...previous, [groupNumber]: next };
+    });
+  }, []);
+
   /**
    * Single write path: ref, React state and localStorage always agree.
    * Every stage follows the same rule: when it has nothing playing and an
@@ -160,41 +217,83 @@ export function HostProvider({ children }: { children: ReactNode }) {
     saveHostState(settled);
   }, []);
 
-  const handleGuestRequest = useCallback(
+  const handleGuestMessage = useCallback(
     (from: PresenceGuest, data: GuestToHostMessage) => {
-      if (!data || data.kind !== "REQUEST") return;
-      const now = Date.now();
-      const result = requestSong(
-        stateRef.current,
-        {
-          groupNumber: from.group,
-          clientId: from.clientId,
-          clientName: from.clientName,
-          video: (data.video ?? {}) as VideoInfo,
-          qrToken: from.token ?? "",
-        },
-        now,
-      );
-      commit(result.state);
-      let notice: HostToGuestMessage;
-      if (result.ok) {
-        const pending = result.item.status === "pending";
-        notice = {
-          kind: "NOTICE",
-          code: pending ? "REQUEST_PENDING" : "REQUEST_ACCEPTED",
-          title: result.item.songTitle,
-        };
-      } else {
-        notice = {
+      if (!data || typeof data !== "object") return;
+
+      if (data.kind === "REQUEST") {
+        const now = Date.now();
+        const result = requestSong(
+          stateRef.current,
+          {
+            groupNumber: from.group,
+            clientId: from.clientId,
+            clientName: from.clientName,
+            video: (data.video ?? {}) as VideoInfo,
+            qrToken: from.token ?? "",
+          },
+          now,
+        );
+        commit(result.state);
+        let notice: HostToGuestMessage;
+        if (result.ok) {
+          const pending = result.item.status === "pending";
+          notice = {
+            kind: "NOTICE",
+            code: pending ? "REQUEST_PENDING" : "REQUEST_ACCEPTED",
+            title: result.item.songTitle,
+          };
+        } else {
+          notice = {
+            kind: "NOTICE",
+            code: "REQUEST_REJECTED",
+            reason: result.reason,
+            params: result.params,
+          };
+        }
+        relayRef.current?.send({ type: "TO_GUEST", to: from.clientId, data: notice });
+        return;
+      }
+
+      // Phone controls and reactions are only valid with the table's current QR.
+      const group = stateRef.current.groups.find((row) => row.groupNumber === from.group);
+      if (!group || !group.isEnabled || from.token !== group.qrToken) {
+        const notice: HostToGuestMessage = {
           kind: "NOTICE",
           code: "REQUEST_REJECTED",
-          reason: result.reason,
-          params: result.params,
+          reason: group && group.isEnabled ? "INVALID_QR" : "GROUP_DISABLED",
         };
+        relayRef.current?.send({ type: "TO_GUEST", to: from.clientId, data: notice });
+        return;
       }
-      relayRef.current?.send({ type: "TO_GUEST", to: from.clientId, data: notice });
+
+      if (data.kind === "CONTROL") {
+        if (data.action === "toggle" || data.action === "next" || data.action === "previous") {
+          dispatchStageCommand(from.group, { action: data.action });
+          return;
+        }
+        if (data.action === "volume") {
+          const value = Math.round(Number(data.value));
+          if (!Number.isFinite(value)) return;
+          dispatchStageCommand(from.group, { action: "volume", value: Math.min(100, Math.max(0, value)) });
+        }
+        return;
+      }
+
+      if (data.kind === "REACTION" && isGuestReaction(data.emoji)) {
+        pushToast(`${from.clientName} ${data.emoji}`, "info");
+        relayRef.current?.send({
+          type: "BROADCAST",
+          data: {
+            kind: "REACTION",
+            emoji: data.emoji,
+            clientName: from.clientName,
+            id: `r-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          } satisfies HostToGuestMessage,
+        });
+      }
     },
-    [commit],
+    [commit, dispatchStageCommand, pushToast],
   );
 
   // ---- Relay connection (host owns the channel) -------------------------
@@ -229,7 +328,7 @@ export function HostProvider({ children }: { children: ReactNode }) {
             break;
           }
           case "GUEST_MSG":
-            handleGuestRequest(message.from, message.data);
+            handleGuestMessage(message.from, message.data);
             break;
           default:
             break;
@@ -241,16 +340,17 @@ export function HostProvider({ children }: { children: ReactNode }) {
       relay.close();
       if (relayRef.current === relay) relayRef.current = null;
     };
-  }, [relayGeneration, commit, handleGuestRequest]);
+  }, [relayGeneration, commit, handleGuestMessage]);
 
   // ---- Push every change to guest devices --------------------------------
   useEffect(() => {
     if (status !== "online") return;
     const activeNearEnd = nearEndByGroup[activeGroup] ?? null;
     const snapshot = buildPublicSnapshot(state, guests, activeNearEnd, nearEndByGroup);
+    if (Object.keys(playbackByGroup).length > 0) snapshot.playbackByGroup = playbackByGroup;
     const data: HostToGuestMessage = { kind: "STATE", state: snapshot };
     relayRef.current?.send({ type: "BROADCAST", data });
-  }, [state, guests, nearEndByGroup, activeGroup, status]);
+  }, [state, guests, nearEndByGroup, activeGroup, status, playbackByGroup]);
 
   // ---- Actions -----------------------------------------------------------
   const renameHost = useCallback(
@@ -289,6 +389,15 @@ export function HostProvider({ children }: { children: ReactNode }) {
       const group = groupNumber ?? activeGroup;
       clearNearEnd(group);
       commit(advanceQueue(stateRef.current, "manual", Date.now(), group));
+    },
+    [commit, activeGroup, clearNearEnd],
+  );
+
+  const playPrevious = useCallback(
+    (groupNumber?: number) => {
+      const group = groupNumber ?? activeGroup;
+      clearNearEnd(group);
+      commit(replayPreviousSong(stateRef.current, group, Date.now()));
     },
     [commit, activeGroup, clearNearEnd],
   );
@@ -426,12 +535,15 @@ export function HostProvider({ children }: { children: ReactNode }) {
       toasts,
       pushToast,
       dismissToast,
+      subscribeStageCommand,
+      reportStagePlayback,
       renameHost,
       updateSettings,
       approve,
       reject,
       playNow,
       playNext,
+      playPrevious,
       skipCurrent,
       handleVideoEnded,
       markNearEnd,
@@ -465,12 +577,15 @@ export function HostProvider({ children }: { children: ReactNode }) {
       toasts,
       pushToast,
       dismissToast,
+      subscribeStageCommand,
+      reportStagePlayback,
       renameHost,
       updateSettings,
       approve,
       reject,
       playNow,
       playNext,
+      playPrevious,
       skipCurrent,
       handleVideoEnded,
       markNearEnd,

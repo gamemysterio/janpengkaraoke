@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   BellRing,
   ListMusic,
+  MicVocal,
   MoonStar,
   Music2,
   Pause,
@@ -20,10 +21,11 @@ import {
   type PlayerControls,
   type PlayerPlaybackState,
 } from "../components/YouTubePlayer";
+import { KaraokeLyrics } from "../components/KaraokeLyrics";
 import { formatDuration } from "../lib/format";
 import type { QueueItemRow } from "../db/types";
 import { GROUP_COUNT } from "../db/schema";
-import { approvedItems, pendingItems, playingItem } from "../queue/engine";
+import { approvedItems, historyItems, pendingItems, playingItem } from "../queue/engine";
 import { haptic } from "../lib/native";
 
 const VOLUME_STORAGE_KEY = "janpengkaraoke.volume";
@@ -54,11 +56,18 @@ function StagePanel({ groupNumber, active }: { groupNumber: number; active: bool
     pushToast,
     skipCurrent,
     playNext,
+    playPrevious,
     handleVideoEnded,
+    subscribeStageCommand,
+    reportStagePlayback,
   } = useHost();
   const playing = useMemo(() => playingItem(state.queue, groupNumber), [state.queue, groupNumber]);
   const approved = useMemo(() => approvedItems(state.queue, groupNumber), [state.queue, groupNumber]);
   const pending = useMemo(() => pendingItems(state.queue, groupNumber), [state.queue, groupNumber]);
+  const hasCompletedSong = useMemo(
+    () => historyItems(state.queue, groupNumber).some((item) => item.status === "completed"),
+    [state.queue, groupNumber],
+  );
   const nearEndItemId = nearEndByGroup[groupNumber] ?? null;
 
   const [progress, setProgress] = useState({ elapsed: 0, duration: 0 });
@@ -105,6 +114,23 @@ function StagePanel({ groupNumber, active }: { groupNumber: number; active: bool
     }
   }, []);
 
+  const applyVolume = useCallback((next: number) => {
+    const value = Math.min(100, Math.max(0, Math.round(next)));
+    setVolume(value);
+    volumeRef.current = value;
+    try {
+      window.localStorage.setItem(VOLUME_STORAGE_KEY, String(value));
+    } catch {
+      /* ignore */
+    }
+    controlsRef.current?.setVolume(value);
+    if (mutedRef.current && value > 0) {
+      mutedRef.current = false;
+      setMuted(false);
+      controlsRef.current?.unMute();
+    }
+  }, []);
+
   const handleReady = useCallback(
     (controls: PlayerControls) => {
       controlsRef.current = controls;
@@ -140,6 +166,98 @@ function StagePanel({ groupNumber, active }: { groupNumber: number; active: bool
     if (controls) applyAudibility(controls);
   }, [audible, applyAudibility]);
 
+  const handleTogglePlay = useCallback(() => {
+    if (!playing) {
+      if (approved.length > 0) playNext(groupNumber);
+      else pushToast(t("stage.noNextToast"), "warn");
+      return;
+    }
+    const controls = controlsRef.current;
+    if (!controls) return;
+    haptic("light");
+    if (isPlaying) {
+      userPausedRef.current = true;
+      controls.pause();
+    } else {
+      userPausedRef.current = false;
+      controls.play();
+    }
+  }, [playing, approved.length, playNext, pushToast, t, isPlaying, groupNumber]);
+
+  const handleNext = useCallback(() => {
+    haptic("light");
+    if (playing) skipCurrent(groupNumber);
+    else if (approved.length > 0) playNext(groupNumber);
+    else pushToast(t("stage.noNextToast"), "warn");
+  }, [playing, skipCurrent, groupNumber, approved.length, playNext, pushToast, t]);
+
+  const handleRestart = useCallback(() => {
+    haptic("light");
+    controlsRef.current?.seekTo(0);
+    setProgress((previous) => ({ ...previous, elapsed: 0 }));
+  }, []);
+
+  /** Like a music player: late in the song restart it, near the start jump to the previous one. */
+  const handlePrevious = useCallback(() => {
+    if (!playing) {
+      handleRestart();
+      return;
+    }
+    if (hasCompletedSong && progress.elapsed <= 3) playPrevious(groupNumber);
+    else handleRestart();
+  }, [playing, hasCompletedSong, progress.elapsed, playPrevious, groupNumber, handleRestart]);
+
+  // Guest phones can drive this stage while connected with its current QR.
+  useEffect(
+    () =>
+      subscribeStageCommand(groupNumber, (command) => {
+        if (command.action === "toggle") handleTogglePlay();
+        else if (command.action === "next") handleNext();
+        else if (command.action === "previous") handlePrevious();
+        else if (command.action === "volume") applyVolume(command.value ?? 0);
+      }),
+    [subscribeStageCommand, groupNumber, handleTogglePlay, handleNext, handlePrevious, applyVolume],
+  );
+
+  // ---- Mirror live player state to phones (about once a second) ----------
+  const playbackRef = useRef({ elapsed: 0, duration: 0, isPlaying: false, volume: 85, muted: false });
+  const lastReportAtRef = useRef(0);
+  playbackRef.current = {
+    elapsed: progress.elapsed,
+    duration: progress.duration || playing?.durationSeconds || 0,
+    isPlaying,
+    volume,
+    muted,
+  };
+
+  useEffect(() => {
+    lastReportAtRef.current = Date.now();
+    reportStagePlayback(groupNumber, {
+      elapsed: 0,
+      duration: playing?.durationSeconds ?? 0,
+      isPlaying: false,
+      volume: volumeRef.current,
+      muted: mutedRef.current,
+    });
+  }, [playingId, groupNumber, playing?.durationSeconds, reportStagePlayback]);
+
+  useEffect(() => {
+    reportStagePlayback(groupNumber, {
+      elapsed: playbackRef.current.elapsed,
+      duration: playbackRef.current.duration,
+      isPlaying,
+      volume,
+      muted,
+    });
+  }, [groupNumber, reportStagePlayback, isPlaying, volume, muted, playing?.durationSeconds]);
+
+  useEffect(() => {
+    const now = Date.now();
+    if (now - lastReportAtRef.current < 900) return;
+    lastReportAtRef.current = now;
+    reportStagePlayback(groupNumber, playbackRef.current);
+  }, [groupNumber, reportStagePlayback, progress]);
+
   const activeError = playing && videoError?.id === playing.id ? videoError : null;
   const remainingSeconds = Math.max(
     0,
@@ -171,22 +289,7 @@ function StagePanel({ groupNumber, active }: { groupNumber: number; active: bool
       isPlaying={isPlaying}
       volume={volume}
       muted={muted}
-      onVolumeChange={(next) => {
-        const value = Math.min(100, Math.max(0, Math.round(next)));
-        setVolume(value);
-        volumeRef.current = value;
-        try {
-          window.localStorage.setItem(VOLUME_STORAGE_KEY, String(value));
-        } catch {
-          /* ignore */
-        }
-        controlsRef.current?.setVolume(value);
-        if (muted && value > 0) {
-          setMuted(false);
-          mutedRef.current = false;
-          controlsRef.current?.unMute();
-        }
-      }}
+      onVolumeChange={applyVolume}
       onToggleMute={() => {
         setMuted((previous) => {
           const next = !previous;
@@ -200,29 +303,8 @@ function StagePanel({ groupNumber, active }: { groupNumber: number; active: bool
       shouldAutoplay={handleShouldAutoplay}
       onPlaybackState={handlePlaybackState}
       onVideoEnded={() => handleVideoEnded(groupNumber)}
-      onTogglePlay={() => {
-        if (!playing) {
-          if (approved.length > 0) playNext(groupNumber);
-          else pushToast(t("stage.noNextToast"), "warn");
-          return;
-        }
-        const controls = controlsRef.current;
-        if (!controls) return;
-        haptic("light");
-        if (isPlaying) {
-          userPausedRef.current = true;
-          controls.pause();
-        } else {
-          userPausedRef.current = false;
-          controls.play();
-        }
-      }}
-      onNext={() => {
-        haptic("light");
-        if (playing) skipCurrent(groupNumber);
-        else if (approved.length > 0) playNext(groupNumber);
-        else pushToast(t("stage.noNextToast"), "warn");
-      }}
+      onTogglePlay={handleTogglePlay}
+      onNext={handleNext}
       onMarkNearEnd={(id) => markNearEnd(id, groupNumber)}
       onNearEndToast={() => pushToast(t("stage.nearEndToast", { n: groupNumber }), "warn")}
       remainingSeconds={remainingSeconds}
@@ -308,6 +390,12 @@ function StageView({
   remainingSeconds,
   nearEndActive,
 }: StageViewProps) {
+  const [lyricsOpen, setLyricsOpen] = useState(false);
+
+  useEffect(() => {
+    if (!playing) setLyricsOpen(false);
+  }, [playing]);
+
   useEffect(() => {
     if (!playing || activeError) return;
     if (notifyBeforeEndSec <= 0 || progress.duration <= 0) return;
@@ -407,6 +495,18 @@ function StageView({
                 </div>
               </div>
             )}
+            {lyricsOpen && (
+              <KaraokeLyrics
+                key={playing.id}
+                title={playing.songTitle}
+                artist={playing.artistName}
+                durationSeconds={playing.durationSeconds || duration}
+                elapsed={progress.elapsed}
+                isPlaying={isPlaying}
+                t={t}
+                onClose={() => setLyricsOpen(false)}
+              />
+            )}
           </>
         ) : (
           <>
@@ -452,7 +552,7 @@ function StageView({
 
         {/* Standby overlay */}
         {standby && (
-          <div className="absolute inset-0 z-30 grid place-items-center bg-[#07050c]/95 px-6 text-center backdrop-blur-md">
+          <div className="absolute inset-0 z-40 grid place-items-center bg-[#07050c]/95 px-6 text-center backdrop-blur-md">
             <div className="animate-fade-up max-w-sm">
               <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl border border-violet-400/30 bg-violet-500/15 text-violet-200">
                 <MoonStar size={26} />
@@ -543,6 +643,23 @@ function StageView({
             {t("stage.pendingBadge", { count: pending.length })}
           </Link>
         )}
+
+        <button
+          type="button"
+          onClick={() => setLyricsOpen((open) => !open)}
+          disabled={!playing}
+          aria-pressed={Boolean(playing) && lyricsOpen}
+          aria-label={t("lyrics.open")}
+          title={!playing ? t("lyrics.noSong") : lyricsOpen ? t("lyrics.close") : t("lyrics.open")}
+          className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 disabled:cursor-not-allowed disabled:opacity-40 ${
+            playing && lyricsOpen
+              ? "border-sky-400/60 bg-sky-500/25 text-white shadow-[0_0_18px_rgba(56,189,248,0.28)]"
+              : "border-white/10 bg-white/5 text-slate-100 hover:border-sky-400/40 hover:bg-sky-500/15 hover:text-white"
+          }`}
+        >
+          <MicVocal size={14} className={playing && lyricsOpen ? "text-sky-200" : "text-sky-300"} />
+          <span>{t("lyrics.open")}</span>
+        </button>
 
         <Link
           to="/queue"

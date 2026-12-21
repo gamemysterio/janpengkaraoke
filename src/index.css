@@ -238,6 +238,242 @@
     border-radius: 999px;
     background: rgba(139, 92, 246, 0.4);
   }
+
+  /* ---- Guest mobile experience (phone remote + song library) ---- */
+  .guest-now-playing {
+    background:
+      radial-gradient(120% 160% at 0% 0%, rgba(139, 92, 246, 0.26), transparent 58%),
+      linear-gradient(150deg, rgba(28, 20, 48, 0.92), rgba(12, 9, 20, 0.9));
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.32);
+  }
+
+  .guest-queue-hero {
+    background:
+      radial-gradient(120% 150% at 100% 0%, rgba(45, 212, 191, 0.14), transparent 55%),
+      linear-gradient(150deg, rgba(139, 92, 246, 0.2), rgba(18, 14, 31, 0.92) 62%);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.3);
+  }
+
+  .guest-control-hero {
+    background:
+      radial-gradient(110% 130% at 0% 0%, rgba(139, 92, 246, 0.3), transparent 58%),
+      linear-gradient(160deg, rgba(28, 20, 48, 0.96), rgba(11, 8, 18, 0.94) 56%, rgba(15, 34, 36, 0.88));
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.36);
+  }
+
+  .guest-song-card {
+    @apply rounded-2xl border border-white/[0.07] bg-white/[0.035] p-2.5;
+  }
+
+  .guest-search-input {
+    @apply h-12 w-full rounded-2xl border border-white/10 pr-3 pl-10 text-[16px] text-white outline-none transition placeholder:text-[13px] placeholder:text-slate-500 focus:border-brand-400/60 focus:ring-2 focus:ring-brand-500/20;
+    -webkit-appearance: none;
+    appearance: none;
+    background-color: #120f1c;
+  }
+
+  .guest-search-input::-webkit-search-cancel-button,
+  .guest-search-input::-webkit-search-decoration {
+    -webkit-appearance: none;
+    display: none;
+  }
+
+  .guest-search-submit {
+    @apply inline-grid h-12 w-12 shrink-0 place-items-center rounded-2xl text-[#1d123d] transition hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300/80 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100;
+    background: linear-gradient(160deg, #d6c9ff 0%, #a78bfa 100%);
+    box-shadow:
+      0 10px 22px rgba(139, 92, 246, 0.3),
+      inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  }
+
+  .guest-lyric-btn {
+    @apply inline-flex items-center gap-1 rounded-full border border-aqua-400/20 bg-aqua-400/10 px-2 py-0.5 text-[10px] font-semibold text-aqua-400 transition hover:border-aqua-400/40 hover:bg-aqua-400/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aqua-400/60 active:scale-95;
+  }
+
+  .guest-add-btn {
+    @apply inline-grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-brand-400/30 text-violet-100 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300/80 active:scale-95 disabled:cursor-not-allowed disabled:active:scale-100;
+    background: linear-gradient(150deg, rgba(139, 92, 246, 0.42), rgba(109, 40, 217, 0.3));
+    box-shadow: 0 8px 20px rgba(124, 58, 237, 0.22);
+  }
+
+  .guest-add-btn:hover:not(:disabled) {
+    filter: brightness(1.12);
+  }
+
+  .guest-add-btn-done,
+  .guest-add-btn-done:hover:not(:disabled) {
+    @apply border-emerald-400/25 text-emerald-300;
+    background: rgba(16, 185, 129, 0.13);
+    box-shadow: none;
+    filter: none;
+  }
+
+  .guest-mode-chip {
+    @apply inline-flex h-8 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 text-[11px] font-semibold text-slate-300 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/70 active:scale-[0.97];
+  }
+
+  .guest-mode-chip-on {
+    @apply border-brand-400/45 bg-brand-500/20 text-violet-100;
+  }
+
+  .guest-cat-chip {
+    @apply inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 text-xs font-semibold text-slate-300 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/70 active:scale-[0.97];
+  }
+
+  .guest-cat-chip-active {
+    @apply border-transparent text-[#1b1233];
+    background: linear-gradient(135deg, #e4d9ff 0%, #a78bfa 100%);
+    box-shadow: 0 8px 20px rgba(139, 92, 246, 0.28);
+  }
+
+  .guest-tab-active {
+    background: linear-gradient(135deg, rgba(139, 92, 246, 0.3), rgba(45, 212, 191, 0.13));
+    box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.32);
+  }
+
+  .guest-tab-active::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 50%;
+    width: 26px;
+    height: 3px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #c4b5fd, #2dd4bf);
+    transform: translateX(-50%);
+  }
+
+  .guest-round-btn {
+    @apply inline-grid h-12 w-12 place-items-center rounded-full border border-white/10 bg-white/[0.06] text-slate-100 transition hover:border-brand-400/40 hover:bg-brand-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/70 active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:border-white/10 disabled:hover:bg-white/[0.06] disabled:active:scale-100;
+  }
+
+  .guest-play-btn {
+    @apply inline-grid h-16 w-16 place-items-center rounded-full text-white transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300/80 active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:brightness-100 disabled:active:scale-100;
+    background: linear-gradient(145deg, #8b5cf6 0%, #6d28d9 55%, #0d9488 100%);
+    box-shadow:
+      0 14px 34px rgba(124, 58, 237, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  }
+
+  .guest-emoji-btn {
+    @apply grid h-14 place-items-center rounded-2xl border border-white/10 bg-white/[0.04] text-2xl transition hover:border-gold-400/35 hover:bg-gold-400/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-400/70 active:scale-90 disabled:cursor-not-allowed disabled:opacity-35 disabled:active:scale-100;
+  }
+
+  .guest-emoji-btn-pop {
+    animation: guest-emoji-pop 0.28s ease-out;
+  }
+}
+
+/* ---- Guest volume slider ---- */
+.guest-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 28px;
+  width: 100%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.guest-range:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.guest-range::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    #8b5cf6 0%,
+    #2dd4bf var(--fill, 0%),
+    rgba(255, 255, 255, 0.12) var(--fill, 0%)
+  );
+}
+
+.guest-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -7px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow:
+    0 0 0 4px rgba(139, 92, 246, 0.45),
+    0 3px 8px rgba(0, 0, 0, 0.45);
+}
+
+.guest-range::-moz-range-track {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.guest-range::-moz-range-progress {
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(to right, #8b5cf6, #2dd4bf);
+}
+
+.guest-range::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow:
+    0 0 0 4px rgba(139, 92, 246, 0.45),
+    0 3px 8px rgba(0, 0, 0, 0.45);
+}
+
+/* ---- Guest floating reactions ---- */
+.guest-float {
+  position: absolute;
+  bottom: 6.25rem;
+  animation: guest-float-up 2.6s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes guest-emoji-pop {
+  0% {
+    transform: scale(0.86);
+  }
+  60% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes guest-float-up {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.7);
+  }
+  12% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  74% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-46vh) scale(1.06) rotate(var(--tilt, 0deg));
+  }
+}
+
+@keyframes guest-float-fade {
+  0% {
+    opacity: 0;
+  }
+  14%,
+  78% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 
 /* ---- Range inputs ---- */
@@ -366,4 +602,72 @@
 
 .animate-soft-pulse {
   animation: soft-pulse 1.8s ease-in-out infinite;
+}
+
+/* ---- Stage karaoke lyrics ---- */
+.lyrics-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(56, 189, 248, 0.35) transparent;
+}
+
+.lyrics-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.lyrics-scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.32);
+}
+
+.lyric-line {
+  transition: opacity 0.45s ease;
+}
+
+/* Blue gradient that flows across the sung part of a lyric line. No filter is
+   used here: a CSS filter on background-clip:text paints a faint box behind
+   the line in Chromium. */
+.lyric-fill {
+  background-image: linear-gradient(
+    100deg,
+    #7dd3fc 0%,
+    #3b82f6 24%,
+    #22d3ee 50%,
+    #3b82f6 76%,
+    #7dd3fc 100%
+  );
+  background-size: 240% 100%;
+  background-position: 0% 50%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: 0 0 20px rgba(56, 189, 248, 0.36);
+  animation: lyric-flow 3.4s linear infinite;
+}
+
+@keyframes lyric-flow {
+  from {
+    background-position: 0% 50%;
+  }
+  to {
+    background-position: 200% 50%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lyric-fill {
+    animation: none;
+    transition: none !important;
+  }
+
+  .guest-float {
+    animation: guest-float-fade 2.4s ease-out forwards;
+  }
+
+  .guest-emoji-btn-pop {
+    animation: none;
+  }
+
+  .guest-tab-active::after {
+    display: none;
+  }
 }

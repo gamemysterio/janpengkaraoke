@@ -464,6 +464,44 @@ export function playNextApproved(state: HostState, now: number = Date.now(), gro
 }
 
 /**
+ * Sends a stage back to the song that finished most recently on that group.
+ * The current song is completed first. Returns the same state when the group
+ * has no completed song to go back to.
+ */
+export function replayPreviousSong(
+  state: HostState,
+  groupNumber: number,
+  now: number = Date.now(),
+): HostState {
+  const current = playingItem(state.queue, groupNumber);
+  // historyItems is newest-first, so the most recently finished song is first.
+  const completed = historyItems(state.queue, groupNumber).filter((row) => row.status === "completed");
+  const previous = completed[0];
+  if (!previous) return state;
+
+  const stamp = isoNow(now);
+  const logs: Array<{ logType: string; message: string }> = [];
+  const queue = state.queue.map((row) => {
+    if (current && row.id === current.id) {
+      logs.push({ logType: "song_completed", message: `Completed "${current.songTitle}"` });
+      return { ...row, status: "completed" as const, finishedAt: stamp };
+    }
+    if (row.id === previous.id) {
+      return { ...row, status: "playing" as const, startedAt: stamp, finishedAt: null };
+    }
+    return row;
+  });
+  logs.push({
+    logType: "song_played",
+    message: `Replayed "${previous.songTitle}" for group ${groupNumber} (${previous.clientName})`,
+  });
+  const groups = state.groups.map((group) =>
+    group.groupNumber === groupNumber ? { ...group, lastPlayedAt: stamp } : group,
+  );
+  return logEvents({ ...state, queue, groups }, logs, now);
+}
+
+/**
  * Starts the first approved song on one stage when that stage is idle.
  * Used after a request is auto-approved or the host approves a pending song,
  * so the first song in an empty queue begins playing without an extra tap.
