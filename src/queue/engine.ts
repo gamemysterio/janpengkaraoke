@@ -724,6 +724,28 @@ export function buildPublicSnapshot(
       startedAt: item.startedAt,
     }));
 
+  const seenHistory = new Set<string>();
+  const history = state.queue
+    .filter((item) => item.status === "completed")
+    .sort((a, b) => Date.parse(b.finishedAt ?? b.requestedAt) - Date.parse(a.finishedAt ?? a.requestedAt))
+    .filter((item) => {
+      const key = `${item.groupNumber}:${item.youtubeVideoId}`;
+      if (seenHistory.has(key)) return false;
+      seenHistory.add(key);
+      return true;
+    })
+    .slice(0, 100)
+    .map((item) => ({
+      id: item.id,
+      groupNumber: item.groupNumber,
+      youtubeVideoId: item.youtubeVideoId,
+      songTitle: item.songTitle,
+      artistName: item.artistName,
+      thumbnailUrl: item.thumbnailUrl,
+      durationSeconds: item.durationSeconds,
+      finishedAt: item.finishedAt,
+    }));
+
   return {
     hostName: state.profile.hostName,
     settings: {
@@ -737,6 +759,7 @@ export function buildPublicSnapshot(
       online: guests.filter((guest) => guest.group === group.groupNumber).length,
     })),
     queue,
+    history,
     nearEndItemId,
     ...(nearEndByGroup ? { nearEndByGroup } : {}),
     updatedAt: state.profile.updatedAt,

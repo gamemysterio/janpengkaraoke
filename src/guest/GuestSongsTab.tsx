@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   Check,
-  Flame,
   Globe2,
-  Leaf,
+  History,
   Link2,
   Loader2,
   Mic2,
@@ -11,45 +10,26 @@ import {
   Music2,
   Plus,
   Search,
+  Shuffle,
   Sparkles,
   WifiOff,
   XCircle,
 } from "lucide-react";
 import type { SearchMode } from "../db/types";
 import type { Translate } from "../i18n/i18n";
-import type { MessageKey } from "../i18n/messages";
 import { formatDuration } from "../lib/format";
 import { parseYouTubeId, searchYouTubeVideos, type YouTubeSearchResult } from "../lib/youtube";
+import { GUEST_CATEGORIES, pickRandomQuery, shuffleItems, type GuestCategoryId } from "./library";
 import type { GuestSongMeta } from "./types";
 
-type CategoryId = "all" | "new" | "thai" | "lookthung" | "international" | "chill";
 type LoadStatus = "idle" | "loading" | "ready" | "error";
-
-interface Category {
-  id: CategoryId;
-  labelKey: MessageKey;
-  /** Sent to YouTube together with the karaoke mode keyword. */
-  query: string;
-  icon: typeof Music2;
-}
-
-const CATEGORIES: Category[] = [
-  { id: "all", labelKey: "guest.catAll", query: "เพลงยอดนิยม", icon: Music2 },
-  { id: "new", labelKey: "guest.catNew", query: "new karaoke songs", icon: Sparkles },
-  { id: "thai", labelKey: "guest.catThai", query: "เพลงไทยเพราะๆ", icon: Mic2 },
-  { id: "lookthung", labelKey: "guest.catLookthung", query: "ลูกทุ่ง เพราะ", icon: Flame },
-  { id: "international", labelKey: "guest.catInternational", query: "popular english songs", icon: Globe2 },
-  { id: "chill", labelKey: "guest.catChill", query: "acoustic easy listening", icon: Leaf },
-];
-
-/** Browse lists stay cached for the current browser session. */
-const recommendationCache = new Map<CategoryId, YouTubeSearchResult[]>();
 
 interface GuestSongsTabProps {
   t: Translate;
   /** Relay connected and host online; sending songs needs the host. */
   online: boolean;
   queuedVideoIds: Set<string>;
+  historySongs: YouTubeSearchResult[];
   pendingVideoId: string | null;
   onAdd: (videoId: string) => void;
   onLyrics: (song: GuestSongMeta) => void;
@@ -136,16 +116,20 @@ function SongCard({
   );
 }
 
-/** Search + category discovery + lyrics sheet launcher for the guest phone. */
-export function GuestSongsTab({ t, online, queuedVideoIds, pendingVideoId, onAdd, onLyrics }: GuestSongsTabProps) {
-  const [category, setCategory] = useState<CategoryId>("all");
-  const [recStatus, setRecStatus] = useState<LoadStatus>(() =>
-    recommendationCache.has("all") ? "ready" : "loading",
-  );
-  const [recommended, setRecommended] = useState<YouTubeSearchResult[]>(() =>
-    recommendationCache.get("all") ?? [],
-  );
-  const [recAttempt, setRecAttempt] = useState(0);
+/** Search + random category discovery + lyrics sheet launcher for the guest phone. */
+export function GuestSongsTab({
+  t,
+  online,
+  queuedVideoIds,
+  historySongs,
+  pendingVideoId,
+  onAdd,
+  onLyrics,
+}: GuestSongsTabProps) {
+  const [category, setCategory] = useState<GuestCategoryId>("all");
+  const [recStatus, setRecStatus] = useState<LoadStatus>("loading");
+  const [recommended, setRecommended] = useState<YouTubeSearchResult[]>([]);
+  const [shuffleTick, setShuffleTick] = useState(0);
 
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<SearchMode>("karaoke");
@@ -159,6 +143,10 @@ export function GuestSongsTab({ t, online, queuedVideoIds, pendingVideoId, onAdd
 
   const searchSeq = useRef(0);
   const searchAbort = useRef<AbortController | null>(null);
+  const lastQueryByCategory = useRef<Partial<Record<GuestCategoryId, string>>>({});
+  const historySongsRef = useRef(historySongs);
+  historySongsRef.current = historySongs;
+  const historyKey = historySongs.map((item) => item.videoId).join("|");
 
   useEffect(
     () => () => {
@@ -167,30 +155,34 @@ export function GuestSongsTab({ t, online, queuedVideoIds, pendingVideoId, onAdd
     [],
   );
 
-  // ---- Category recommendations ----------------------------------------
+  // ---- Played history (shuffled on tap / shuffle without flickering on 1s ticks) ----
   useEffect(() => {
-    const cached = recommendationCache.get(category);
-    if (cached) {
-      setRecommended(cached);
-      setRecStatus("ready");
-      return;
-    }
-    const chosen = CATEGORIES.find((entry) => entry.id === category) ?? CATEGORIES[0];
+    if (category !== "history") return;
+    setRecommended(shuffleItems(historySongsRef.current));
+    setRecStatus("ready");
+  }, [category, shuffleTick, historyKey]);
+
+  // ---- Random category recommendations ---------------------------------
+  useEffect(() => {
+    if (category === "history") return;
+    const chosen = GUEST_CATEGORIES.find((entry) => entry.id === category) ?? GUEST_CATEGORIES[1];
+    const pickedQuery = pickRandomQuery(chosen.queries, lastQueryByCategory.current[category]);
+    lastQueryByCategory.current[category] = pickedQuery;
+
     const controller = new AbortController();
     setRecommended([]);
     setRecStatus("loading");
-    void searchYouTubeVideos(chosen.query, "karaoke", controller.signal).then((result) => {
+    void searchYouTubeVideos(pickedQuery, "karaoke", controller.signal).then((result) => {
       if (controller.signal.aborted) return;
       if (result.ok) {
-        recommendationCache.set(category, result.results);
-        setRecommended(result.results);
+        setRecommended(shuffleItems(result.results));
         setRecStatus("ready");
       } else if (result.code !== "ABORTED") {
         setRecStatus("error");
       }
     });
     return () => controller.abort();
-  }, [category, recAttempt]);
+  }, [category, shuffleTick]);
 
   // ---- Search ----------------------------------------------------------
   const runSearch = async (rawQuery: string, nextMode: SearchMode) => {
@@ -234,9 +226,14 @@ export function GuestSongsTab({ t, online, queuedVideoIds, pendingVideoId, onAdd
     setSearchedQuery("");
   };
 
-  const pickCategory = (id: CategoryId) => {
+  const pickCategory = (id: GuestCategoryId) => {
     setCategory(id);
+    setShuffleTick((value) => value + 1);
     clearSearch();
+  };
+
+  const triggerShuffle = () => {
+    setShuffleTick((value) => value + 1);
   };
 
   const handleLinkSubmit = (event: FormEvent) => {
@@ -380,7 +377,7 @@ export function GuestSongsTab({ t, online, queuedVideoIds, pendingVideoId, onAdd
         </div>
 
         <div className="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-2" role="group" aria-label={t("guest.library")}>
-          {CATEGORIES.map((entry) => {
+          {GUEST_CATEGORIES.map((entry) => {
             const Icon = entry.icon;
             const active = category === entry.id && status === "idle";
             return (
@@ -405,10 +402,27 @@ export function GuestSongsTab({ t, online, queuedVideoIds, pendingVideoId, onAdd
           <>
             <div className="mb-2 flex items-center justify-between gap-2">
               <h2 className="flex items-center gap-1.5 text-[13px] font-bold text-white">
-                <Sparkles size={14} className="text-gold-400" />
-                {t("guest.recommended")}
+                {category === "history" ? (
+                  <History size={14} className="text-aqua-400" />
+                ) : (
+                  <Sparkles size={14} className="text-gold-400" />
+                )}
+                {category === "history" ? t("guest.catHistory") : t("guest.recommended")}
               </h2>
-              <span className="text-[10.5px] text-slate-500">{t("guest.recommendedHint")}</span>
+              <div className="flex items-center gap-2">
+                <span className="hidden text-[10.5px] text-slate-500 min-[360px]:inline">
+                  {t("guest.recommendedHint")}
+                </span>
+                <button
+                  type="button"
+                  onClick={triggerShuffle}
+                  disabled={recStatus === "loading" || (category === "history" && recommended.length < 2)}
+                  className="guest-mode-chip py-1 text-[11px] disabled:opacity-40"
+                >
+                  <Shuffle size={11} />
+                  {t("guest.shuffle")}
+                </button>
+              </div>
             </div>
 
             {recStatus === "loading" && (
@@ -432,7 +446,7 @@ export function GuestSongsTab({ t, online, queuedVideoIds, pendingVideoId, onAdd
                   <p>{t("guest.searchFailed")}</p>
                   <button
                     type="button"
-                    onClick={() => setRecAttempt((value) => value + 1)}
+                    onClick={triggerShuffle}
                     className="btn btn-ghost btn-sm mt-2"
                   >
                     {t("guest.retry")}
@@ -443,13 +457,13 @@ export function GuestSongsTab({ t, online, queuedVideoIds, pendingVideoId, onAdd
 
             {recStatus === "ready" && recommended.length === 0 && (
               <div className="rounded-2xl border border-dashed border-white/10 px-4 py-7 text-center text-sm text-slate-400">
-                {t("guest.searchEmpty")}
+                {category === "history" ? t("guest.historyEmpty") : t("guest.searchEmpty")}
               </div>
             )}
 
             {recStatus === "ready" && recommended.length > 0 && (
               <ul className="space-y-2">
-                {recommended.slice(0, 8).map((item) => (
+                {(category === "history" ? recommended.slice(0, 20) : recommended.slice(0, 8)).map((item) => (
                   <li key={item.videoId}>
                     <SongCard
                       item={item}

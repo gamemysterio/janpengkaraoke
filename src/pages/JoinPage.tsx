@@ -43,7 +43,8 @@ import {
   type ServerMessage,
 } from "../net/protocol";
 import { GROUP_COUNT } from "../db/schema";
-import { lookupVideoInfo, parseYouTubeId } from "../lib/youtube";
+import { lookupVideoInfo, parseYouTubeId, type YouTubeSearchResult } from "../lib/youtube";
+import { formatDuration } from "../lib/format";
 import { LanguageToggle } from "../components/LanguageToggle";
 import { InstallButton } from "../components/InstallButton";
 import { KaraokeLyrics } from "../components/KaraokeLyrics";
@@ -342,6 +343,24 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
       .sort((a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status]);
   }, [snapshot, groupNumber]);
   const queuedVideoIds = useMemo(() => new Set(queue.map((item) => item.youtubeVideoId)), [queue]);
+  const historySongs = useMemo<YouTubeSearchResult[]>(() => {
+    const raw = snapshot?.history ?? [];
+    const seen = new Set<string>();
+    const list: YouTubeSearchResult[] = [];
+    for (const item of raw) {
+      if (item.groupNumber !== groupNumber || seen.has(item.youtubeVideoId)) continue;
+      seen.add(item.youtubeVideoId);
+      list.push({
+        videoId: item.youtubeVideoId,
+        title: item.songTitle,
+        channelName: item.artistName,
+        durationSeconds: item.durationSeconds,
+        durationText: formatDuration(item.durationSeconds),
+        thumbnailUrl: item.thumbnailUrl,
+      });
+    }
+    return list;
+  }, [snapshot?.history, groupNumber]);
   const playingItem = queue.find((item) => item.status === "playing") ?? null;
   const playback = snapshot?.playbackByGroup?.[groupNumber] ?? null;
   const hasNext = queue.some((item) => item.status === "approved");
@@ -654,6 +673,7 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
               t={t}
               online={canReachHost}
               queuedVideoIds={queuedVideoIds}
+              historySongs={historySongs}
               pendingVideoId={busyVideoId}
               onAdd={(videoId) => void addSong(videoId)}
               onLyrics={openLyrics}

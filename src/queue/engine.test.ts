@@ -661,3 +661,45 @@ describe("localStorage snapshot parsing", () => {
     expect(repaired?.queue).toEqual([]);
   });
 });
+
+describe("public snapshot played history", () => {
+  it("includes unique completed songs newest-first per group and excludes rejected/active rows", () => {
+    let state = updateSettings(createInitialState(NOW), { autoApproveRequests: true, dedupeMinutes: 0 }, NOW);
+    const a1 = expectOk(
+      requestSong(state, input({ groupNumber: 1, video: video({ youtubeVideoId: "aaaaaaaaaaa", songTitle: "First" }) }), NOW + 1000),
+    );
+    state = autoStartIdleStages(a1.state, NOW + 1000);
+    state = advanceQueue(state, "ended", NOW + 2000, 1);
+
+    const b1 = expectOk(
+      requestSong(state, input({ groupNumber: 1, video: video({ youtubeVideoId: "bbbbbbbbbbb", songTitle: "Second" }) }), NOW + 3000),
+    );
+    state = autoStartIdleStages(b1.state, NOW + 3000);
+    state = advanceQueue(state, "ended", NOW + 4000, 1);
+
+    // Repeat First in group 1 so it should dedupe and move to the top.
+    const a2 = expectOk(
+      requestSong(state, input({ groupNumber: 1, video: video({ youtubeVideoId: "aaaaaaaaaaa", songTitle: "First" }) }), NOW + 5000),
+    );
+    state = autoStartIdleStages(a2.state, NOW + 5000);
+    state = advanceQueue(state, "ended", NOW + 6000, 1);
+
+    // Group 2 has one completed song and one currently playing song.
+    const g2a = expectOk(
+      requestSong(state, input({ groupNumber: 2, clientId: "guest_2", video: video({ youtubeVideoId: "ccccccccccc", songTitle: "G2 Done" }) }), NOW + 7000),
+    );
+    state = autoStartIdleStages(g2a.state, NOW + 7000);
+    state = advanceQueue(state, "ended", NOW + 8000, 2);
+    const g2b = expectOk(
+      requestSong(state, input({ groupNumber: 2, clientId: "guest_2", video: video({ youtubeVideoId: "ddddddddddd", songTitle: "G2 Playing" }) }), NOW + 9000),
+    );
+    state = autoStartIdleStages(g2b.state, NOW + 9000);
+
+    const snapshot = buildPublicSnapshot(state, [], null);
+    const g1History = (snapshot.history ?? []).filter((item) => item.groupNumber === 1);
+    const g2History = (snapshot.history ?? []).filter((item) => item.groupNumber === 2);
+
+    expect(g1History.map((item) => item.songTitle)).toEqual(["First", "Second"]);
+    expect(g2History.map((item) => item.songTitle)).toEqual(["G2 Done"]);
+  });
+});

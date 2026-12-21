@@ -7,7 +7,7 @@
  */
 
 export const SEARCH_QUERY_MAX = 80;
-export const SEARCH_LIMIT = 12;
+export const SEARCH_LIMIT = 24;
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const CACHE_MAX_ENTRIES = 200;

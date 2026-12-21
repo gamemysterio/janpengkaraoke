@@ -136,6 +136,17 @@ export interface PublicQueueItem {
   startedAt: string | null;
 }
 
+export interface PublicHistoryItem {
+  id: string;
+  groupNumber: number;
+  youtubeVideoId: string;
+  songTitle: string;
+  artistName: string;
+  thumbnailUrl: string;
+  durationSeconds: number;
+  finishedAt: string | null;
+}
+
 /** Live player state reported by each stage and mirrored to guest phones. */
 export interface PublicPlaybackState {
   elapsed: number;
@@ -155,6 +166,8 @@ export interface PublicSnapshot {
   };
   groups: PublicGroup[];
   queue: PublicQueueItem[];
+  /** Unique completed songs per group, newest first, for quick re-requesting. */
+  history?: PublicHistoryItem[];
   nearEndItemId: string | null;
   /** Per-table near-end marker so each of the 10 stages warns independently. */
   nearEndByGroup?: Record<number, string | null>;
