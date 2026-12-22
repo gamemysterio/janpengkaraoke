@@ -22,6 +22,8 @@ interface KaraokeLyricsProps {
    * "embedded" renders as a self-contained panel inside a card, e.g. the phone remote.
    */
   variant?: "fullscreen" | "embedded";
+  /** Guest lyrics views show the timing nudge; the host stage overlay stays plain. */
+  showTimingOffset?: boolean;
 }
 
 function shortSourceName(candidate: LyricsCandidate): string {
@@ -94,6 +96,7 @@ export function KaraokeLyrics({
   t,
   onClose,
   variant = "fullscreen",
+  showTimingOffset = false,
 }: KaraokeLyricsProps) {
   const compact = variant === "embedded";
   const [searchOpen, setSearchOpen] = useState(false);
@@ -108,8 +111,9 @@ export function KaraokeLyrics({
     durationSeconds,
     manualQuery: activeManual,
   });
-  /** Per-song timing nudge: positive delays lyrics, negative brings them earlier. */
-  const [delayMs, setDelayMs] = useLyricsOffset(title, artist, matchDuration);
+  /** Per-song timing nudge (guest views only): positive delays lyrics, negative brings them earlier. */
+  const [savedDelayMs, setDelayMs] = useLyricsOffset(title, artist, matchDuration);
+  const delayMs = showTimingOffset ? savedDelayMs : 0;
   const lyricElapsed = applyLyricsOffset(elapsed, delayMs);
 
   // A song with no lyrics at all opens the manual search right away.
@@ -420,7 +424,7 @@ export function KaraokeLyrics({
         </div>
 
         {/* Timing offset: nudge the lyrics earlier or later to match the playing clip */}
-        {status === "ready" && selected && timed && (
+        {showTimingOffset && status === "ready" && selected && timed && (
           <div
             data-testid="lyrics-offset-bar"
             className={`flex shrink-0 flex-wrap items-center justify-center gap-x-2 gap-y-1 border-t border-sky-400/10 bg-[#040a1b]/85 py-1.5 sm:justify-between ${

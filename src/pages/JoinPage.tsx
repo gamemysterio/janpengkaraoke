@@ -758,6 +758,7 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
         <div className="fixed inset-0 z-[60] bg-[#030817]">
           <KaraokeLyrics
             key={lyricsSong.videoId}
+            showTimingOffset
             title={lyricsSong.title}
             artist={lyricsSong.artist}
             durationSeconds={lyricsSong.durationSeconds}

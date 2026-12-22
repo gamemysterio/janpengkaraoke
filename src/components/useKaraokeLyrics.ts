@@ -20,7 +20,7 @@ interface UseKaraokeLyricsOptions {
 
 /**
  * Loads lyrics for one song, ranks versions by how well they fit this clip and
- * tracks the chosen version. Shared by the stage caption band and the full/embedded card.
+ * tracks the chosen version. Shared by the guest lyrics card and full-screen lyrics sheet.
  */
 export function useKaraokeLyrics({
   title,

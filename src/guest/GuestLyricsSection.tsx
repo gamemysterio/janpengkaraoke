@@ -119,6 +119,7 @@ export function GuestLyricsSection({ t, queue, playing, playback }: GuestLyricsS
               <KaraokeLyrics
                 key={target.id}
                 variant="embedded"
+                showTimingOffset
                 title={target.songTitle}
                 artist={target.artistName}
                 durationSeconds={target.durationSeconds}
