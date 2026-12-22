@@ -672,7 +672,7 @@ async function fetchNeteaseLyrics(track) {
   return { lines, timed, wordTimed };
 }
 
-async function fetchNetease(hints) {
+async function fetchNetease(hints, targetDuration = 0) {
   const queries = hints.queries.slice(0, 2);
   const settled = await Promise.allSettled(queries.map((query) => searchNeteaseOnce(query)));
   const songs = [];
@@ -699,13 +699,14 @@ async function fetchNetease(hints) {
     const durationSeconds = Math.max(0, Math.round(Number(song.dt ?? song.duration ?? 0) / 1000));
     const albumName = cleanInline(song.al?.name ?? song.album?.name ?? "", 160);
     const base = { id: song.id, name, artistName, albumName, durationSeconds };
+    // Rank with the real clip length here so the lyrics fetched below belong to
+    // the closest recording (studio vs live/acoustic) before any text is downloaded.
     const preliminary = scoreCandidate(
       { trackName: name, artistName, durationSeconds, timed: false },
       hints,
-      0,
+      targetDuration,
     );
     if (preliminary.titleScore < 0.33) continue;
-    // Sort later with the real duration; here only a cheap relevance gate.
     base.relevance = preliminary.score;
     stubs.push(base);
   }
@@ -817,7 +818,7 @@ async function performLookup(input, hints) {
   const targetDuration = clampDuration(input.durationSeconds);
   const tasks = [
     { id: "lrclib", run: () => fetchLrclib(hints) },
-    { id: "netease", run: () => fetchNetease(hints) },
+    { id: "netease", run: () => fetchNetease(hints, targetDuration) },
     { id: "lyricsovh", run: () => fetchLyricsOvh(hints) },
   ];
   const settled = await Promise.allSettled(tasks.map((task) => task.run()));

@@ -696,6 +696,7 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
             <GuestControlsTab
               t={t}
               groupNumber={groupNumber}
+              queue={queue}
               playing={playingItem}
               playback={playback}
               hasNext={hasNext}

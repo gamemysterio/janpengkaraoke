@@ -265,3 +265,67 @@ test("lyrics lookup: plain fallback, manual query and total outage handling", as
     (error) => error instanceof LyricsError && error.code === "LYRICS_UNAVAILABLE",
   );
 });
+
+test("lyrics lookup: NetEase shortlist prefers the recording with the closest duration", async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    clearLyricsCache();
+  });
+  clearLyricsCache();
+
+  const lyricRequests = [];
+  // Same title/artist, different recordings: the long ones come first so an
+  // order that ignored clip length would download the wrong lyrics.
+  const versions = [
+    { id: 501, duration: 330 },
+    { id: 502, duration: 340 },
+    { id: 503, duration: 331 },
+    { id: 504, duration: 200 },
+    { id: 505, duration: 201 },
+    { id: 506, duration: 202 },
+  ];
+  const lrc = Array.from({ length: 24 }, (_, index) => {
+    const seconds = 12 + index * 7;
+    const mm = String(Math.floor(seconds / 60)).padStart(2, "0");
+    const ss = String(seconds % 60).padStart(2, "0");
+    return `[${mm}:${ss}.00] Same song lyric line ${index + 1}`;
+  }).join("\n");
+
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.startsWith("https://lrclib.net/api/search")) return jsonResponse([]);
+    if (url.startsWith("https://music.163.com/api/cloudsearch/pc")) {
+      return jsonResponse({
+        result: {
+          songs: versions.map((version) => ({
+            id: version.id,
+            name: "Same Song",
+            ar: [{ name: "Artist" }],
+            al: { name: "" },
+            dt: version.duration * 1000,
+          })),
+        },
+      });
+    }
+    if (url.startsWith("https://music.163.com/api/song/lyric")) {
+      lyricRequests.push(Number(new URL(url).searchParams.get("id")));
+      return jsonResponse({ lrc: { lyric: lrc }, yrc: { lyric: "" } });
+    }
+    if (url.startsWith("https://api.lyrics.ovh")) {
+      return jsonResponse({ error: "No lyrics found" }, 404);
+    }
+    throw new Error(`Unexpected fetch ${url}`);
+  };
+
+  const result = await lookupLyrics({ title: "Same Song", artist: "Artist", durationSeconds: 200 });
+  assert.deepEqual(
+    [...lyricRequests].sort((a, b) => a - b),
+    [504, 505, 506],
+    "only the three closest recordings should have their lyrics fetched",
+  );
+  assert.ok(result.results.length >= 1);
+  assert.equal(result.results[0].source, "netease");
+  assert.equal(result.results[0].durationSeconds, 200);
+  assert.equal(result.results[0].timed, true);
+});

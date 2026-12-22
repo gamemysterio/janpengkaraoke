@@ -8,6 +8,7 @@ import {
   estimateLineEnd,
   fetchLyrics,
   findActiveLineIndex,
+  rankLyricsCandidates,
   selectDefaultCandidate,
   type LyricLine,
   type LyricsCandidate,
@@ -23,6 +24,11 @@ interface KaraokeLyricsProps {
   isPlaying: boolean;
   t: Translate;
   onClose: () => void;
+  /**
+   * "fullscreen" covers the whole stage (default).
+   * "embedded" renders as a self-contained panel inside a card, e.g. the phone remote.
+   */
+  variant?: "fullscreen" | "embedded";
 }
 
 type LyricsStatus = "loading" | "ready" | "error";
@@ -104,9 +110,13 @@ function ActiveKaraokeLine({
   );
 }
 
-function LoadingView({ t }: { t: Translate }) {
+function LoadingView({ t, compact = false }: { t: Translate; compact?: boolean }) {
   return (
-    <div className="flex h-full min-h-[220px] flex-col items-center justify-center gap-3 px-6 py-10 text-center">
+    <div
+      className={`flex h-full flex-col items-center justify-center gap-3 px-6 text-center ${
+        compact ? "min-h-[180px] py-8" : "min-h-[220px] py-10"
+      }`}
+    >
       <div className="grid h-14 w-14 place-items-center rounded-2xl border border-sky-400/30 bg-sky-500/10 text-sky-300 shadow-[0_0_34px_rgba(56,189,248,0.22)]">
         <MicVocal size={25} className="animate-pulse" />
       </div>
@@ -125,9 +135,13 @@ function LoadingView({ t }: { t: Translate }) {
   );
 }
 
-function ErrorView({ t, onRetry }: { t: Translate; onRetry: () => void }) {
+function ErrorView({ t, onRetry, compact = false }: { t: Translate; onRetry: () => void; compact?: boolean }) {
   return (
-    <div className="flex h-full min-h-[220px] flex-col items-center justify-center gap-2.5 px-6 py-10 text-center">
+    <div
+      className={`flex h-full flex-col items-center justify-center gap-2.5 px-6 text-center ${
+        compact ? "min-h-[180px] py-8" : "min-h-[220px] py-10"
+      }`}
+    >
       <div className="grid h-12 w-12 place-items-center rounded-2xl border border-rose-400/25 bg-rose-500/10 text-rose-300">
         <Search size={22} />
       </div>
@@ -153,7 +167,9 @@ export function KaraokeLyrics({
   isPlaying,
   t,
   onClose,
+  variant = "fullscreen",
 }: KaraokeLyricsProps) {
+  const compact = variant === "embedded";
   /** Keep the first known clip duration so player ticks never refetch the same song. */
   const [matchDuration] = useState(() => Math.max(0, Math.round(durationSeconds || 0)));
   const [status, setStatus] = useState<LyricsStatus>("loading");
@@ -177,7 +193,11 @@ export function KaraokeLyrics({
       .then((data) => {
         if (controller.signal.aborted) return;
         setResponse(data);
-        const preferred = selectDefaultCandidate(data.results);
+        // Pick the version that best matches this exact clip, not merely the first hit.
+        const preferred = selectDefaultCandidate(
+          data.results,
+          activeManual ? undefined : { title, artist, durationSeconds: matchDuration },
+        );
         setSelectedId((current) =>
           current && data.results.some((item) => item.id === current) ? current : (preferred?.id ?? null),
         );
@@ -195,10 +215,16 @@ export function KaraokeLyrics({
     return () => controller.abort();
   }, [title, artist, matchDuration, activeManual, reloadToken]);
 
-  const selected = useMemo(() => {
-    const list = response?.results ?? [];
-    return list.find((item) => item.id === selectedId) ?? selectDefaultCandidate(list);
-  }, [response, selectedId]);
+  /** Best and most accurate version first, so the chooser also lists them in that order. */
+  const results = useMemo(() => {
+    const target = activeManual ? undefined : { title, artist, durationSeconds: matchDuration };
+    return rankLyricsCandidates(response?.results ?? [], target);
+  }, [response, activeManual, title, artist, matchDuration]);
+
+  const selected = useMemo(
+    () => results.find((item) => item.id === selectedId) ?? results[0],
+    [results, selectedId],
+  );
 
   const timed = Boolean(
     selected?.timed && selected.lines.some((line) => typeof line.time === "number" && Number.isFinite(line.time)),
@@ -241,13 +267,16 @@ export function KaraokeLyrics({
     setSearchOpen(false);
   };
 
-  const results = response?.results ?? [];
+  const rootClass = compact
+    ? "relative z-0 flex h-[440px] w-full flex-col overflow-hidden rounded-2xl border border-sky-400/20 text-white sm:h-[520px]"
+    : "absolute inset-0 z-30 flex flex-col overflow-hidden bg-[#030817] text-white";
 
   return (
     <div
       role="region"
       aria-label={t("lyrics.title")}
-      className="absolute inset-0 z-30 flex flex-col overflow-hidden bg-[#030817] text-white"
+      data-variant={variant}
+      className={rootClass}
       style={{
         backgroundImage:
           "radial-gradient(900px 430px at 50% -6%, rgba(37,99,235,0.42), transparent 64%), radial-gradient(720px 360px at 12% 108%, rgba(14,165,233,0.22), transparent 62%), radial-gradient(620px 320px at 92% 102%, rgba(59,130,246,0.16), transparent 60%), linear-gradient(180deg, #040b1d 0%, #030714 100%)",
@@ -255,7 +284,11 @@ export function KaraokeLyrics({
     >
       <div className="relative z-10 flex min-h-0 flex-1 flex-col">
         {/* Header */}
-        <div className="flex shrink-0 items-start gap-2 border-b border-sky-400/15 bg-[#030816]/70 px-4 py-2.5 backdrop-blur-sm sm:px-5 sm:py-3">
+        <div
+          className={`flex shrink-0 items-start gap-2 border-b border-sky-400/15 bg-[#030816]/70 backdrop-blur-sm ${
+            compact ? "px-3 py-2" : "px-4 py-2.5 sm:px-5 sm:py-3"
+          }`}
+        >
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-[10px] font-bold tracking-[0.16em] text-sky-300/90 uppercase">
               <MicVocal size={13} />
@@ -295,7 +328,9 @@ export function KaraokeLyrics({
         {searchOpen && (
           <form
             onSubmit={handleSubmit}
-            className="flex shrink-0 items-center gap-1.5 border-b border-white/5 bg-[#040b1c]/80 px-3 py-2 sm:gap-2 sm:px-5 sm:py-2.5"
+            className={`flex shrink-0 items-center gap-1.5 border-b border-white/5 bg-[#040b1c]/80 sm:gap-2 ${
+              compact ? "flex-wrap px-3 py-2" : "px-3 py-2 sm:px-5 sm:py-2.5"
+            }`}
           >
             <div className="relative min-w-0 flex-1">
               <Search
@@ -381,11 +416,12 @@ export function KaraokeLyrics({
 
         {/* Lyrics body */}
         <div ref={scrollRef} className="lyrics-scroll relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
-          {status === "loading" && <LoadingView t={t} />}
+          {status === "loading" && <LoadingView t={t} compact={compact} />}
 
           {status === "error" && (
             <ErrorView
               t={t}
+              compact={compact}
               onRetry={() => {
                 setSearchOpen(false);
                 setReloadToken((value) => value + 1);
@@ -394,7 +430,11 @@ export function KaraokeLyrics({
           )}
 
           {status === "ready" && !selected && (
-            <div className="flex h-full min-h-[220px] flex-col items-center justify-center gap-2 px-6 py-10 text-center">
+            <div
+              className={`flex h-full flex-col items-center justify-center gap-2 px-6 text-center ${
+                compact ? "min-h-[180px] py-8" : "min-h-[220px] py-10"
+              }`}
+            >
               <div className="grid h-12 w-12 place-items-center rounded-2xl border border-sky-400/25 bg-sky-500/10 text-sky-300">
                 <Music2 size={22} />
               </div>
@@ -404,18 +444,24 @@ export function KaraokeLyrics({
           )}
 
           {status === "ready" && selected && !timed && (
-            <div className="mx-auto w-full max-w-3xl px-5 py-6 sm:px-8">
-              <p className="mx-auto mb-6 max-w-xl rounded-xl border border-sky-400/20 bg-sky-500/10 px-3 py-2 text-center text-[11.5px] leading-relaxed text-sky-100/80">
+            <div className={`mx-auto w-full max-w-3xl ${compact ? "px-3 py-4" : "px-5 py-6 sm:px-8"}`}>
+              <p
+                className={`mx-auto max-w-xl rounded-xl border border-sky-400/20 bg-sky-500/10 text-center leading-relaxed text-sky-100/80 ${
+                  compact ? "mb-4 px-2.5 py-1.5 text-[10.5px]" : "mb-6 px-3 py-2 text-[11.5px]"
+                }`}
+              >
                 {t("lyrics.plainNotice")}
               </p>
-              <div className="space-y-2 text-center">
+              <div className={`text-center ${compact ? "space-y-1.5" : "space-y-2"}`}>
                 {selected.lines.map((line, index) =>
                   line.text === "" ? (
-                    <div key={index} className="h-3 sm:h-4" aria-hidden="true" />
+                    <div key={index} className={compact ? "h-2.5" : "h-3 sm:h-4"} aria-hidden="true" />
                   ) : (
                     <p
                       key={index}
-                      className="font-display text-[17px] leading-relaxed font-semibold tracking-tight whitespace-pre-wrap text-sky-50/90 sm:text-2xl"
+                      className={`font-display leading-relaxed font-semibold tracking-tight whitespace-pre-wrap text-sky-50/90 ${
+                        compact ? "text-[15px] sm:text-[17px]" : "text-[17px] sm:text-2xl"
+                      }`}
                     >
                       {line.text}
                     </p>
@@ -426,9 +472,19 @@ export function KaraokeLyrics({
           )}
 
           {status === "ready" && selected && timed && (
-            <div className="mx-auto w-full max-w-4xl px-4 pt-[20vh] pb-[36vh] sm:px-8">
+            <div
+              className={
+                compact
+                  ? "mx-auto w-full max-w-4xl px-3 pt-[118px] pb-[188px]"
+                  : "mx-auto w-full max-w-4xl px-4 pt-[20vh] pb-[36vh] sm:px-8"
+              }
+            >
               {activeIndex < 0 && (
-                <p className="mb-7 animate-pulse text-center font-display text-sm font-semibold tracking-wide text-sky-300/75 sm:text-base">
+                <p
+                  className={`animate-pulse text-center font-display font-semibold tracking-wide text-sky-300/75 ${
+                    compact ? "mb-5 text-[13px]" : "mb-7 text-sm sm:text-base"
+                  }`}
+                >
                   {t("lyrics.intro")}
                 </p>
               )}
@@ -447,8 +503,12 @@ export function KaraokeLyrics({
                     aria-current={active ? "true" : undefined}
                     className={`lyric-line text-center ${
                       active
-                        ? "lyric-line-active my-4 font-display text-[25px] leading-snug font-bold tracking-tight sm:my-5 sm:text-4xl lg:text-[44px]"
-                        : "my-2.5 font-display text-[17px] leading-snug font-semibold tracking-tight sm:my-3.5 sm:text-2xl lg:text-3xl"
+                        ? compact
+                          ? "lyric-line-active my-3 font-display text-[22px] leading-snug font-bold tracking-tight sm:text-[26px]"
+                          : "lyric-line-active my-4 font-display text-[25px] leading-snug font-bold tracking-tight sm:my-5 sm:text-4xl lg:text-[44px]"
+                        : compact
+                          ? "my-2 font-display text-[15px] leading-snug font-semibold tracking-tight sm:text-[17px]"
+                          : "my-2.5 font-display text-[17px] leading-snug font-semibold tracking-tight sm:my-3.5 sm:text-2xl lg:text-3xl"
                     }`}
                     style={{
                       opacity: active ? 1 : past ? 0.3 : Math.max(0.4, 0.68 - Math.max(0, distance - 1) * 0.05),
@@ -473,7 +533,11 @@ export function KaraokeLyrics({
 
         {/* Footer source/status bar */}
         {status === "ready" && selected && (
-          <div className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-sky-400/10 bg-[#030816]/90 px-4 py-2 text-[11px] text-slate-400 sm:px-5">
+          <div
+            className={`flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-sky-400/10 bg-[#030816]/90 text-[11px] text-slate-400 ${
+              compact ? "px-3 py-2" : "px-4 py-2 sm:px-5"
+            }`}
+          >
             <span className="inline-flex min-w-0 items-center gap-1.5">
               <Music2 size={12} className="shrink-0 text-sky-400" />
               <span className="truncate">{t("lyrics.currentSource", { source: selected.sourceName })}</span>

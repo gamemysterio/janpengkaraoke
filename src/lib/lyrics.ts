@@ -188,8 +188,256 @@ export function computeWordProgress(word: LyricWord, elapsedSeconds: number): nu
   return Math.min(1, Math.max(0, (elapsedSeconds - word.start) / span));
 }
 
-/** Best automatic choice: highest-ranked timed result, otherwise the top plain one. */
-export function selectDefaultCandidate(results: LyricsCandidate[]): LyricsCandidate | null {
-  if (!Array.isArray(results) || results.length === 0) return null;
-  return results.find((item) => item.timed && item.lines.some((line) => typeof line.time === "number")) ?? results[0];
+/* ------------------------------------------------------------------ */
+/* Choosing the most accurate version for a specific song              */
+/* ------------------------------------------------------------------ */
+
+/** The song the lyrics must match: title/artist as shown in the app plus its clip length. */
+export interface LyricsTarget {
+  title?: string;
+  artist?: string;
+  durationSeconds?: number;
+}
+
+const BRACKETED_PATTERN = /\([^)]*\)|\[[^\]]*\]|【[^】]*】|（[^）]*）|「[^」]*」/g;
+const TITLE_DECORATION_PATTERN =
+  /\b(?:karaoke|instrumental|backing\s*track|minus[\s-]*one|sing[\s-]*along|karafun|official\s*(?:music\s*)?video|official\s*audio|official|music\s*video|lyric\s*video|lyrics?|audio\s*only|audio|visualizer|m\/v|mv|full\s*hd|hd|4k|color\s*coded|eng\s*sub|thai\s*sub)\b/gi;
+const THAI_DECORATION_PATTERN = /คาราโอเกะ|ลบเสียงร้อง|ตัดเสียงร้อง|เพลงเปล่า|เนื้อเพลง/gi;
+/** Versions that usually carry different lyrics or timing than the studio/original clip. */
+const ALT_VERSION_PATTERN =
+  /\b(?:live|concert|acoustic|unplugged|remix|cover|instrumental|slowed|reverb|nightcore|sped\s*up|demo|orchestral)\b|นั่งเล่น|คอนเสิร์ต|บรรเลง|ดนตรีประกอบ/iu;
+
+function normalizeLabel(raw: string): string {
+  return String(raw ?? "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\p{P}\p{S}]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function diceCoefficient(a: string, b: string): number {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  if (a.length < 2 || b.length < 2) return 0;
+  const counts = new Map<string, number>();
+  for (let index = 0; index < a.length - 1; index += 1) {
+    const gram = a.slice(index, index + 2);
+    counts.set(gram, (counts.get(gram) ?? 0) + 1);
+  }
+  let overlap = 0;
+  for (let index = 0; index < b.length - 1; index += 1) {
+    const gram = b.slice(index, index + 2);
+    const left = counts.get(gram) ?? 0;
+    if (left > 0) {
+      overlap += 1;
+      counts.set(gram, left - 1);
+    }
+  }
+  return (2 * overlap) / (a.length - 1 + b.length - 1);
+}
+
+/** 0..1 similarity that copes with spaced English and unspaced Thai titles. */
+function labelSimilarity(a: string, b: string): number {
+  const left = normalizeLabel(a);
+  const right = normalizeLabel(b);
+  if (!left || !right) return 0;
+  if (left === right) return 1;
+
+  const leftCompact = left.replace(/\s+/g, "");
+  const rightCompact = right.replace(/\s+/g, "");
+  if (leftCompact === rightCompact) return 0.98;
+  if (
+    leftCompact.length >= 2 &&
+    rightCompact.length >= 2 &&
+    (leftCompact.includes(rightCompact) || rightCompact.includes(leftCompact))
+  ) {
+    const shorter = Math.min(leftCompact.length, rightCompact.length);
+    const longer = Math.max(leftCompact.length, rightCompact.length);
+    const ratio = shorter / longer;
+    return ratio < 0.5 ? 0.5 + 0.4 * ratio : 0.72 + 0.23 * ratio;
+  }
+
+  const leftTokens = new Set(left.split(" "));
+  const rightTokens = new Set(right.split(" "));
+  let shared = 0;
+  for (const token of leftTokens) if (rightTokens.has(token)) shared += 1;
+  const tokenContainment = shared / Math.min(leftTokens.size, rightTokens.size);
+  const unrelatedWords = shared === 0 && (leftTokens.size > 1 || rightTokens.size > 1);
+  const charScore = diceCoefficient(leftCompact, rightCompact) * 0.94 * (unrelatedWords ? 0.55 : 1);
+  return Math.min(1, Math.max(tokenContainment * 0.92, charScore));
+}
+
+/** Strips karaoke/MV decorations and bracketed notes, keeping the bare song name. */
+function cleanTitleLabel(raw: string): string {
+  return String(raw ?? "")
+    .normalize("NFKC")
+    .replace(BRACKETED_PATTERN, " ")
+    .replace(TITLE_DECORATION_PATTERN, " ")
+    .replace(THAI_DECORATION_PATTERN, " ")
+    .replace(/[|｜/／]+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s:·•-]+|[\s:·•-]+$/g, "")
+    .trim();
+}
+
+function cleanArtistLabel(raw: string): string {
+  return String(raw ?? "")
+    .normalize("NFKC")
+    .replace(BRACKETED_PATTERN, " ")
+    .replace(/\s*-\s*topic\s*$/i, " ")
+    .replace(/\b(?:vevo|official|karaoke|topic)\b/gi, " ")
+    .replace(THAI_DECORATION_PATTERN, " ")
+    .replace(/(?:official|vevo)$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Title guesses from a YouTube-style title ("Karaoke Song - Artist (MV)"). */
+export function lyricsTitleVariants(rawTitle: string): string[] {
+  const raw = String(rawTitle ?? "").normalize("NFKC").trim();
+  if (!raw) return [];
+  const variants: string[] = [];
+  const add = (value: string) => {
+    const cleaned = value.trim();
+    const key = normalizeLabel(cleaned);
+    if (!key) return;
+    if (variants.some((existing) => normalizeLabel(existing) === key)) return;
+    variants.push(cleaned);
+  };
+  add(cleanTitleLabel(raw));
+  for (const part of raw.split(/\s+[-–—|｜]\s+|\s*[|｜]\s*/)) add(cleanTitleLabel(part));
+  return variants;
+}
+
+function titleSimilarity(targetTitle: string, candidateTitle: string): number {
+  const variants = lyricsTitleVariants(targetTitle);
+  if (variants.length === 0) return 0;
+  const candidateRaw = String(candidateTitle ?? "").trim();
+  const candidateClean = cleanTitleLabel(candidateRaw);
+  let best = 0;
+  for (const variant of variants) {
+    best = Math.max(best, labelSimilarity(variant, candidateRaw));
+    if (candidateClean) best = Math.max(best, labelSimilarity(variant, candidateClean));
+  }
+  return Math.min(1, best);
+}
+
+/** Mirrors the server: identical/very close duration is a strong sign of the same recording. */
+function durationSimilarity(candidateDuration: number, targetDuration: number): number {
+  if (!candidateDuration || !targetDuration) return 0.5;
+  const diff = Math.abs(candidateDuration - targetDuration);
+  if (diff <= 4) return 1;
+  if (diff >= 45) return 0;
+  return 1 - (diff - 4) / 41;
+}
+
+function hasWordTiming(candidate: LyricsCandidate): boolean {
+  return Boolean(
+    candidate.wordTimed && candidate.lines.some((line) => Array.isArray(line.words) && line.words.length > 0),
+  );
+}
+
+/** Checks that timed rows start and finish within the clip they claim to belong to. */
+function timingHealth(candidate: LyricsCandidate, targetDuration: number): number {
+  if (!candidate.timed) return 0;
+  let first = Number.POSITIVE_INFINITY;
+  let last = Number.NEGATIVE_INFINITY;
+  let count = 0;
+  for (const line of candidate.lines) {
+    if (typeof line.time !== "number" || !Number.isFinite(line.time)) continue;
+    first = Math.min(first, line.time);
+    last = Math.max(last, line.time);
+    count += 1;
+  }
+  if (count === 0) return 0;
+  let health = 1;
+  if (targetDuration >= 30) {
+    if (last > targetDuration + 8) health -= 0.6;
+    else if (last < targetDuration * 0.25) health -= 0.35;
+    if (first > targetDuration * 0.6) health -= 0.4;
+  }
+  return Math.max(0, health);
+}
+
+function lyricCharacterCount(candidate: LyricsCandidate): number {
+  let total = 0;
+  for (const line of candidate.lines) total += line.text.trim().length;
+  return total;
+}
+
+function clamp01(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(1, Math.max(0, value));
+}
+
+/**
+ * Accuracy score for one lyrics version. Correct song identity comes first,
+ * then clip length, then timing quality (word-synced > line-synced > plain).
+ */
+export function scoreLyricsCandidate(candidate: LyricsCandidate, target?: LyricsTarget): number {
+  const base = clamp01(candidate.score);
+  const targetTitle = target?.title?.trim() ?? "";
+  const targetArtist = target?.artist?.trim() ?? "";
+  const targetDuration = Math.max(0, Math.round(target?.durationSeconds ?? 0));
+
+  if (!targetTitle && !targetArtist && !targetDuration) {
+    // Manual search: trust the server order, but still prefer timed karaoke data.
+    return base + (candidate.timed ? 0.12 : 0) + (hasWordTiming(candidate) ? 0.04 : 0);
+  }
+
+  const titleScore = targetTitle ? titleSimilarity(targetTitle, candidate.trackName ?? "") : base;
+  const artistScore = targetArtist
+    ? labelSimilarity(cleanArtistLabel(targetArtist), cleanArtistLabel(candidate.artistName ?? ""))
+    : 0.5;
+  const durationScore = targetDuration > 0 ? durationSimilarity(candidate.durationSeconds ?? 0, targetDuration) : 0.5;
+  const timed = candidate.timed ? 1 : 0;
+  const words = hasWordTiming(candidate) ? 1 : 0;
+  const health = timingHealth(candidate, targetDuration);
+
+  const targetIsAlternate = targetTitle ? ALT_VERSION_PATTERN.test(targetTitle) : false;
+  const candidateIsAlternate = ALT_VERSION_PATTERN.test(candidate.trackName ?? "");
+  let versionAdjust = 0;
+  if (candidateIsAlternate && !targetIsAlternate) versionAdjust = -0.08;
+  else if (candidateIsAlternate && targetIsAlternate) versionAdjust = 0.03;
+
+  // A near-empty lyric sheet for a full-length song is usually a wrong or cut version.
+  let completenessPenalty = 0;
+  if (targetDuration >= 90) {
+    const chars = lyricCharacterCount(candidate);
+    const timedCount = candidate.lines.filter((line) => typeof line.time === "number" && line.text.trim()).length;
+    if (chars < 60 || (candidate.timed && timedCount < 4)) completenessPenalty = 0.08;
+  }
+
+  const score =
+    0.5 * titleScore +
+    0.1 * artistScore +
+    0.14 * durationScore +
+    0.1 * base +
+    0.1 * timed +
+    0.05 * words +
+    0.06 * health +
+    versionAdjust -
+    completenessPenalty;
+  return Math.round(score * 10000) / 10000;
+}
+
+/** Returns a new list with the best-matching, best-timed version first. */
+export function rankLyricsCandidates(results: LyricsCandidate[], target?: LyricsTarget): LyricsCandidate[] {
+  if (!Array.isArray(results) || results.length === 0) return [];
+  const usable = results.filter((item) => item && !item.instrumental && Array.isArray(item.lines) && item.lines.length > 0);
+  const scored = usable.map((candidate, index) => ({
+    candidate,
+    index,
+    rank: scoreLyricsCandidate(candidate, target),
+    timed: candidate.timed && timingHealth(candidate, Math.max(0, Math.round(target?.durationSeconds ?? 0))) > 0 ? 1 : 0,
+    words: hasWordTiming(candidate) ? 1 : 0,
+  }));
+  scored.sort((a, b) => b.rank - a.rank || b.timed - a.timed || b.words - a.words || a.index - b.index);
+  return scored.map((entry) => entry.candidate);
+}
+
+/** Best automatic choice: the version that matches the song and is timed best. */
+export function selectDefaultCandidate(results: LyricsCandidate[], target?: LyricsTarget): LyricsCandidate | null {
+  return rankLyricsCandidates(results, target)[0] ?? null;
 }

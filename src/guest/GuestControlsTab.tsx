@@ -4,10 +4,13 @@ import type { PublicPlaybackState, PublicQueueItem } from "../db/types";
 import type { Translate } from "../i18n/i18n";
 import { formatDuration } from "../lib/format";
 import { GUEST_REACTIONS, type GuestReaction, type GuestStageAction } from "../net/protocol";
+import { GuestLyricsSection } from "./GuestLyricsSection";
 
 interface GuestControlsTabProps {
   t: Translate;
   groupNumber: number;
+  /** This table's queue, playing song first. */
+  queue: PublicQueueItem[];
   playing: PublicQueueItem | null;
   playback: PublicPlaybackState | null;
   /** True when an approved song is waiting after the current one. */
@@ -25,6 +28,7 @@ const VOLUME_SEND_GAP_MS = 110;
 export function GuestControlsTab({
   t,
   groupNumber,
+  queue,
   playing,
   playback,
   hasNext,
@@ -288,6 +292,9 @@ export function GuestControlsTab({
           ) : null}
         </div>
       </section>
+
+      {/* Lyrics (off by default) */}
+      <GuestLyricsSection t={t} queue={queue} playing={playing} playback={playback} />
 
       {/* Volume */}
       <section className="glass rounded-3xl p-4 sm:p-5">
