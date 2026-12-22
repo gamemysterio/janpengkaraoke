@@ -22,6 +22,7 @@ import {
   type PlayerPlaybackState,
 } from "../components/YouTubePlayer";
 import { KaraokeLyrics } from "../components/KaraokeLyrics";
+import { StageLyricsCaption } from "../components/StageLyricsCaption";
 import { FloatingReactionsLayer } from "../components/FloatingReaction";
 import type { GuestFloatingReaction } from "../guest/types";
 import { formatDuration } from "../lib/format";
@@ -31,6 +32,24 @@ import { approvedItems, historyItems, pendingItems, playingItem } from "../queue
 import { haptic } from "../lib/native";
 
 const VOLUME_STORAGE_KEY = "janpengkaraoke.volume";
+const STAGE_LYRICS_STORAGE_KEY = "janpengkaraoke.stageLyrics.v1";
+
+/** Stage lyrics are on by default; hosts can hide them and the choice is remembered. */
+function loadStageLyricsVisible(): boolean {
+  try {
+    return window.localStorage.getItem(STAGE_LYRICS_STORAGE_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function saveStageLyricsVisible(visible: boolean) {
+  try {
+    window.localStorage.setItem(STAGE_LYRICS_STORAGE_KEY, visible ? "1" : "0");
+  } catch {
+    /* storage blocked: keep the choice for this session */
+  }
+}
 
 function loadVolume(): number {
   try {
@@ -285,6 +304,7 @@ function StagePanel({ groupNumber, active }: { groupNumber: number; active: bool
     <div className={active ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
       <StageView
       t={t}
+      active={active}
       standby={standby}
       onResume={() => navigate(`/stage/${groupNumber}`, { replace: true })}
       playing={playing}
@@ -349,6 +369,8 @@ export function StagePage() {
 
 interface StageViewProps {
   t: Translate;
+  /** Only the stage on screen shows its lyrics band (and fetches lyrics). */
+  active: boolean;
   standby: boolean;
   onResume: () => void;
   playing: QueueItemRow | null;
@@ -382,6 +404,7 @@ interface StageViewProps {
 
 function StageView({
   t,
+  active,
   standby,
   onResume,
   playing,
@@ -412,11 +435,35 @@ function StageView({
   floatingReactions,
   onReactionDone,
 }: StageViewProps) {
+  /** Full lyrics panel (search + version list) covering the video. */
   const [lyricsOpen, setLyricsOpen] = useState(false);
+  /** Lyrics band under the video, on by default and remembered per browser. */
+  const [stageLyricsVisible, setStageLyricsVisible] = useState(() => loadStageLyricsVisible());
 
   useEffect(() => {
     if (!playing) setLyricsOpen(false);
   }, [playing]);
+
+  const lyricsShown = Boolean(playing && (lyricsOpen || stageLyricsVisible));
+  const showLyricsCaption = Boolean(
+    active && playing && stageLyricsVisible && !lyricsOpen && !standby && !activeError,
+  );
+
+  const handleToggleLyrics = () => {
+    if (!playing) return;
+    if (lyricsOpen) {
+      // While the full panel is open this button hides lyrics on stage completely.
+      setLyricsOpen(false);
+      setStageLyricsVisible(false);
+      saveStageLyricsVisible(false);
+      return;
+    }
+    setStageLyricsVisible((previous) => {
+      const next = !previous;
+      saveStageLyricsVisible(next);
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (!playing || activeError) return;
@@ -487,7 +534,9 @@ function StageView({
       </div>
 
       {/* Stage viewport */}
-      <section className="relative min-h-[340px] flex-1 overflow-hidden bg-black">
+      <section
+        className={`relative flex-1 overflow-hidden bg-black ${showLyricsCaption ? "min-h-[260px]" : "min-h-[340px]"}`}
+      >
         {playing ? (
           <>
             <YouTubePlayer
@@ -590,6 +639,20 @@ function StageView({
         )}
       </section>
 
+      {/* Synced lyrics band under the video */}
+      {showLyricsCaption && playing && (
+        <StageLyricsCaption
+          key={playing.id}
+          title={playing.songTitle}
+          artist={playing.artistName}
+          durationSeconds={playing.durationSeconds || duration}
+          elapsed={progress.elapsed}
+          isPlaying={isPlaying}
+          t={t}
+          onExpand={() => setLyricsOpen(true)}
+        />
+      )}
+
       {/* Transport controls */}
       <div className="relative z-20 shrink-0 border-t border-white/10 bg-[#0b0812]/96">
         <div className="flex h-12 items-center gap-2 px-3 sm:gap-3 sm:px-5">
@@ -668,18 +731,18 @@ function StageView({
 
         <button
           type="button"
-          onClick={() => setLyricsOpen((open) => !open)}
+          onClick={handleToggleLyrics}
           disabled={!playing}
-          aria-pressed={Boolean(playing) && lyricsOpen}
+          aria-pressed={lyricsShown}
           aria-label={t("lyrics.open")}
-          title={!playing ? t("lyrics.noSong") : lyricsOpen ? t("lyrics.close") : t("lyrics.open")}
+          title={!playing ? t("lyrics.noSong") : lyricsShown ? t("lyrics.hideOnStage") : t("lyrics.showOnStage")}
           className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 disabled:cursor-not-allowed disabled:opacity-40 ${
-            playing && lyricsOpen
+            lyricsShown
               ? "border-sky-400/60 bg-sky-500/25 text-white shadow-[0_0_18px_rgba(56,189,248,0.28)]"
               : "border-white/10 bg-white/5 text-slate-100 hover:border-sky-400/40 hover:bg-sky-500/15 hover:text-white"
           }`}
         >
-          <MicVocal size={14} className={playing && lyricsOpen ? "text-sky-200" : "text-sky-300"} />
+          <MicVocal size={14} className={lyricsShown ? "text-sky-200" : "text-sky-300"} />
           <span>{t("lyrics.open")}</span>
         </button>
 

@@ -2,19 +2,12 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { MicVocal, Music2, RefreshCw, Search, X } from "lucide-react";
 import type { Translate } from "../i18n/i18n";
 import { formatDuration } from "../lib/format";
-import {
-  computeLineProgress,
-  computeWordProgress,
-  estimateLineEnd,
-  fetchLyrics,
-  findActiveLineIndex,
-  rankLyricsCandidates,
-  selectDefaultCandidate,
-  type LyricLine,
-  type LyricsCandidate,
-  type LyricsRequest,
-  type LyricsResponse,
-} from "../lib/lyrics";
+import { findActiveLineIndex, type LyricsCandidate } from "../lib/lyrics";
+import { applyLyricsOffset } from "../lib/lyricsOffset";
+import { ActiveKaraokeLine } from "./KaraokeLine";
+import { LyricsOffsetControl } from "./LyricsOffsetControl";
+import { useKaraokeLyrics } from "./useKaraokeLyrics";
+import { useLyricsOffset } from "./useLyricsOffset";
 
 interface KaraokeLyricsProps {
   title: string;
@@ -31,8 +24,6 @@ interface KaraokeLyricsProps {
   variant?: "fullscreen" | "embedded";
 }
 
-type LyricsStatus = "loading" | "ready" | "error";
-
 function shortSourceName(candidate: LyricsCandidate): string {
   if (candidate.source === "lrclib") return "LRCLIB";
   if (candidate.source === "netease") return "NetEase";
@@ -43,71 +34,6 @@ function shortSourceName(candidate: LyricsCandidate): string {
 function lineTimingLabel(candidate: LyricsCandidate, t: Translate): string {
   if (!candidate.timed) return t("lyrics.sourcePlain");
   return candidate.wordTimed ? t("lyrics.wordSync") : t("lyrics.sourceSync");
-}
-
-/** Active line with a blue gradient that flows across the text as it is sung. */
-function ActiveKaraokeLine({
-  line,
-  nextLine,
-  elapsed,
-  isPlaying,
-}: {
-  line: LyricLine;
-  nextLine: LyricLine | null;
-  elapsed: number;
-  isPlaying: boolean;
-}) {
-  const flowState = isPlaying ? "running" : "paused";
-  const words = line.words?.filter((word) => word.text.length > 0) ?? [];
-  if (words.length > 0) {
-    return (
-      <span className="relative block text-balance">
-        <span className="block text-white/95">
-          {words.map((word, index) => (
-            <span key={index} className="inline-block whitespace-pre-wrap align-baseline">
-              {word.text}
-            </span>
-          ))}
-        </span>
-        <span aria-hidden="true" className="pointer-events-none absolute inset-0 block">
-          {words.map((word, index) => {
-            const fill = computeWordProgress(word, elapsed);
-            return (
-              <span
-                key={index}
-                className="lyric-fill inline-block whitespace-pre-wrap align-baseline"
-                style={{
-                  clipPath: `inset(0 ${(100 - fill * 100).toFixed(2)}% 0 0)`,
-                  transition: "clip-path 360ms linear",
-                  animationPlayState: flowState,
-                }}
-              >
-                {word.text}
-              </span>
-            );
-          })}
-        </span>
-      </span>
-    );
-  }
-
-  const fill = computeLineProgress(line, estimateLineEnd(line, nextLine), elapsed);
-  return (
-    <span className="relative block text-balance">
-      <span className="block text-white/95">{line.text}</span>
-      <span
-        aria-hidden="true"
-        className="lyric-fill pointer-events-none absolute inset-0 block"
-        style={{
-          clipPath: `inset(0 ${(100 - fill * 100).toFixed(2)}% 0 0)`,
-          transition: "clip-path 460ms linear",
-          animationPlayState: flowState,
-        }}
-      >
-        {line.text}
-      </span>
-    </span>
-  );
 }
 
 function LoadingView({ t, compact = false }: { t: Translate; compact?: boolean }) {
@@ -170,68 +96,30 @@ export function KaraokeLyrics({
   variant = "fullscreen",
 }: KaraokeLyricsProps) {
   const compact = variant === "embedded";
-  /** Keep the first known clip duration so player ticks never refetch the same song. */
-  const [matchDuration] = useState(() => Math.max(0, Math.round(durationSeconds || 0)));
-  const [status, setStatus] = useState<LyricsStatus>("loading");
-  const [response, setResponse] = useState<LyricsResponse | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [reloadToken, setReloadToken] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [manualQuery, setManualQuery] = useState("");
   const [activeManual, setActiveManual] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const lineRefs = useRef<Map<number, HTMLDivElement>>(new Map());
 
+  const { status, results, selected, setSelectedId, timed, matchDuration, reload } = useKaraokeLyrics({
+    title,
+    artist,
+    durationSeconds,
+    manualQuery: activeManual,
+  });
+  /** Per-song timing nudge: positive delays lyrics, negative brings them earlier. */
+  const [delayMs, setDelayMs] = useLyricsOffset(title, artist, matchDuration);
+  const lyricElapsed = applyLyricsOffset(elapsed, delayMs);
+
+  // A song with no lyrics at all opens the manual search right away.
   useEffect(() => {
-    const controller = new AbortController();
-    setStatus("loading");
-    const request: LyricsRequest = activeManual
-      ? { query: activeManual, durationSeconds: matchDuration }
-      : { title, artist, durationSeconds: matchDuration };
+    if (status === "ready" && !activeManual && results.length === 0) setSearchOpen(true);
+  }, [status, activeManual, results.length]);
 
-    fetchLyrics(request, controller.signal)
-      .then((data) => {
-        if (controller.signal.aborted) return;
-        setResponse(data);
-        // Pick the version that best matches this exact clip, not merely the first hit.
-        const preferred = selectDefaultCandidate(
-          data.results,
-          activeManual ? undefined : { title, artist, durationSeconds: matchDuration },
-        );
-        setSelectedId((current) =>
-          current && data.results.some((item) => item.id === current) ? current : (preferred?.id ?? null),
-        );
-        setStatus("ready");
-        if (data.results.length === 0) setSearchOpen(true);
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        if (error instanceof DOMException && error.name === "AbortError") return;
-        setResponse(null);
-        setSelectedId(null);
-        setStatus("error");
-      });
-
-    return () => controller.abort();
-  }, [title, artist, matchDuration, activeManual, reloadToken]);
-
-  /** Best and most accurate version first, so the chooser also lists them in that order. */
-  const results = useMemo(() => {
-    const target = activeManual ? undefined : { title, artist, durationSeconds: matchDuration };
-    return rankLyricsCandidates(response?.results ?? [], target);
-  }, [response, activeManual, title, artist, matchDuration]);
-
-  const selected = useMemo(
-    () => results.find((item) => item.id === selectedId) ?? results[0],
-    [results, selectedId],
-  );
-
-  const timed = Boolean(
-    selected?.timed && selected.lines.some((line) => typeof line.time === "number" && Number.isFinite(line.time)),
-  );
   const activeIndex = useMemo(
-    () => (timed && selected ? findActiveLineIndex(selected.lines, elapsed) : -1),
-    [timed, selected, elapsed],
+    () => (timed && selected ? findActiveLineIndex(selected.lines, lyricElapsed) : -1),
+    [timed, selected, lyricElapsed],
   );
   const timedCount = timed && selected ? selected.lines.length : 0;
   const selectedKey = selected?.id ?? "";
@@ -256,7 +144,7 @@ export function KaraokeLyrics({
     const query = manualQuery.trim();
     if (query.length < 2) return;
     setSelectedId(null);
-    if (query === activeManual) setReloadToken((value) => value + 1);
+    if (query === activeManual) reload();
     else setActiveManual(query);
   };
 
@@ -424,7 +312,7 @@ export function KaraokeLyrics({
               compact={compact}
               onRetry={() => {
                 setSearchOpen(false);
-                setReloadToken((value) => value + 1);
+                reload();
               }}
             />
           )}
@@ -518,7 +406,7 @@ export function KaraokeLyrics({
                       <ActiveKaraokeLine
                         line={line}
                         nextLine={nextLine}
-                        elapsed={elapsed}
+                        elapsed={lyricElapsed}
                         isPlaying={isPlaying}
                       />
                     ) : (
@@ -530,6 +418,19 @@ export function KaraokeLyrics({
             </div>
           )}
         </div>
+
+        {/* Timing offset: nudge the lyrics earlier or later to match the playing clip */}
+        {status === "ready" && selected && timed && (
+          <div
+            data-testid="lyrics-offset-bar"
+            className={`flex shrink-0 flex-wrap items-center justify-center gap-x-2 gap-y-1 border-t border-sky-400/10 bg-[#040a1b]/85 py-1.5 sm:justify-between ${
+              compact ? "px-3" : "px-4 sm:px-5"
+            }`}
+          >
+            <LyricsOffsetControl t={t} delayMs={delayMs} onChange={setDelayMs} />
+            <span className="hidden text-[10px] text-slate-500 lg:inline">{t("lyrics.offsetHint")}</span>
+          </div>
+        )}
 
         {/* Footer source/status bar */}
         {status === "ready" && selected && (
