@@ -199,6 +199,7 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
   const [busyVideoId, setBusyVideoId] = useState<string | null>(null);
   const busyRef = useRef(false);
   const [lyricsSong, setLyricsSong] = useState<GuestSongMeta | null>(null);
+  const lyricsInlineRef = useRef<HTMLDivElement>(null);
   const [lyricsMode, setLyricsModeState] = useState<LyricsDisplayMode>(() => loadLyricsDisplayMode());
   const [floatingReactions, setFloatingReactions] = useState<GuestFloatingReaction[]>([]);
   const setLyricsMode = useCallback((mode: LyricsDisplayMode) => {
@@ -583,6 +584,20 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
     setLyricsSong(song);
   };
 
+  // The lyrics preview lives inline on the songs tab (no full-screen window
+  // swap). Close it when leaving the tab, and bring it into view when opened.
+  useEffect(() => {
+    if (tab !== "songs" && lyricsSong) setLyricsSong(null);
+  }, [tab, lyricsSong]);
+
+  useEffect(() => {
+    if (!lyricsSong || tab !== "songs") return;
+    const frame = window.requestAnimationFrame(() => {
+      lyricsInlineRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [lyricsSong, tab]);
+
   // ---- Name gate screen ------------------------------------------------
   if (!joined) {
     return (
@@ -761,15 +776,44 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
           {tab !== "queue" && <GuestNowPlaying playing={playingItem} playback={playback} t={t} />}
 
           {tab === "songs" && (
-            <GuestSongsTab
-              t={t}
-              online={canReachHost}
-              queuedVideoIds={queuedVideoIds}
-              historySongs={historySongs}
-              pendingVideoId={busyVideoId}
-              onAdd={(videoId) => void addSong(videoId)}
-              onLyrics={openLyrics}
-            />
+            <>
+              {lyricsSong && (
+                <div
+                  ref={lyricsInlineRef}
+                  data-testid="guest-song-lyrics-inline"
+                  className="mb-4 scroll-mt-20"
+                >
+                  <KaraokeLyrics
+                    key={lyricsSong.videoId}
+                    variant="embedded"
+                    showTimingOffset
+                    displayMode={lyricsMode}
+                    title={lyricsSong.title}
+                    artist={lyricsSong.artist}
+                    durationSeconds={lyricsSong.durationSeconds}
+                    elapsed={
+                      playingItem && playback && playingItem.youtubeVideoId === lyricsSong.videoId
+                        ? playback.elapsed
+                        : 0
+                    }
+                    isPlaying={Boolean(
+                      playingItem && playback?.isPlaying && playingItem.youtubeVideoId === lyricsSong.videoId,
+                    )}
+                    t={t}
+                    onClose={() => setLyricsSong(null)}
+                  />
+                </div>
+              )}
+              <GuestSongsTab
+                t={t}
+                online={canReachHost}
+                queuedVideoIds={queuedVideoIds}
+                historySongs={historySongs}
+                pendingVideoId={busyVideoId}
+                onAdd={(videoId) => void addSong(videoId)}
+                onLyrics={openLyrics}
+              />
+            </>
           )}
 
           {tab === "queue" && (
@@ -848,28 +892,6 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
 
       {/* Floating emoji relayed by the host */}
       <FloatingReactionsLayer items={floatingReactions} onDone={removeFloatingReaction} />
-
-      {/* Lyrics sheet for any song picked from search / recommendations */}
-      {lyricsSong && (
-        <div className="fixed inset-0 z-[60] bg-[#030817]">
-          <KaraokeLyrics
-            key={lyricsSong.videoId}
-            showTimingOffset
-            displayMode={lyricsMode}
-            title={lyricsSong.title}
-            artist={lyricsSong.artist}
-            durationSeconds={lyricsSong.durationSeconds}
-            elapsed={
-              playingItem && playback && playingItem.youtubeVideoId === lyricsSong.videoId ? playback.elapsed : 0
-            }
-            isPlaying={Boolean(
-              playingItem && playback?.isPlaying && playingItem.youtubeVideoId === lyricsSong.videoId,
-            )}
-            t={t}
-            onClose={() => setLyricsSong(null)}
-          />
-        </div>
-      )}
 
       {notice && (
         <div className="pointer-events-none fixed inset-x-0 bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-[55] flex justify-center px-4">

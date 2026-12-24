@@ -27,7 +27,7 @@ export function ActiveKaraokeLine({
 
   if (mode === "lyric") {
     return (
-      <span className="lyric-active-plain block text-balance text-white" data-karaoke-style="lyric">
+      <span className="lyric-active-plain lyric-base-text block text-balance text-white" data-karaoke-style="lyric">
         {line.text}
       </span>
     );
@@ -36,7 +36,7 @@ export function ActiveKaraokeLine({
   if (mode === "synced") {
     return (
       <span className="relative block text-balance" data-karaoke-style="synced">
-        <span className="lyric-synced-active block text-white">{line.text}</span>
+        <span className="lyric-synced-active lyric-base-text block text-white">{line.text}</span>
         <span aria-hidden="true" className="lyric-synced-track mx-auto mt-2 block overflow-hidden rounded-full">
           <span
             className="lyric-synced-progress block h-full rounded-full"
@@ -51,7 +51,7 @@ export function ActiveKaraokeLine({
   if (mode === "word" && words.length > 0) {
     return (
       <span className="relative block text-balance" data-karaoke-style="word">
-        <span className="block text-white/95">
+        <span className="lyric-base-text block text-white/95">
           {words.map((word, index) => (
             <span key={index} className="lyric-word inline-block whitespace-pre-wrap align-baseline">
               {word.text}
@@ -87,7 +87,7 @@ export function ActiveKaraokeLine({
       className="relative block text-balance"
       data-karaoke-style={mode === "word" ? "word-fallback" : "karaoke"}
     >
-      <span className="block text-white/95">{line.text}</span>
+      <span className="lyric-base-text block text-white/95">{line.text}</span>
       <span
         aria-hidden="true"
         className="lyric-fill lyric-wipe-fill pointer-events-none absolute inset-0 block"

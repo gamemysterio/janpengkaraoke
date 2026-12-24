@@ -698,7 +698,104 @@
   text-shadow: 0 2px 22px rgba(56, 189, 248, 0.36);
 }
 
+/* ---- Stage video lyrics overlay (transparent, on top of the YouTube video) ---- */
+.stage-lyrics-overlay {
+  isolation: isolate;
+  font-family: var(--font-display);
+}
+
+.stage-lyrics-line-wrap {
+  animation: stage-lyric-in 220ms ease-out both;
+  filter: drop-shadow(0 6px 5px rgba(0, 0, 0, 0.88)) drop-shadow(0 2px 2px rgba(0, 0, 0, 0.92));
+}
+
+@keyframes stage-lyric-in {
+  from {
+    opacity: 0;
+    transform: translateY(7px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.stage-lyrics-line {
+  font-size: clamp(1.85rem, 4.9vw, 4.35rem);
+  line-height: 1.22;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+/* Unsung text: bright white fill with a bold royal-blue stroke, like a
+   karaoke video subtitle. */
+.stage-lyrics-overlay .lyric-base-text {
+  color: #ffffff;
+  -webkit-text-stroke: 0.085em #1d4ed8;
+  paint-order: stroke fill;
+  text-shadow: none;
+}
+
+/* Sung text: deep flowing blue fill with a pale-blue edge, clipped across the
+   same line as the karaoke wipe/sweep advances. */
+.stage-lyrics-overlay .lyric-fill {
+  -webkit-text-stroke: 0.08em #dbeafe;
+  paint-order: stroke fill;
+  background-image: linear-gradient(
+    100deg,
+    #1e40af 0%,
+    #2563eb 24%,
+    #3b82f6 50%,
+    #2563eb 76%,
+    #1e40af 100%
+  );
+  color: transparent;
+  text-shadow: none;
+  filter: drop-shadow(0 0 10px rgba(59, 130, 246, 0.55));
+}
+
+.stage-lyrics-overlay .lyric-active-plain {
+  color: #ffffff;
+}
+
+.stage-lyrics-overlay .lyric-synced-track {
+  width: min(280px, 52%);
+  height: 6px;
+  margin-top: 0.55rem;
+  background: rgba(255, 255, 255, 0.32);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+}
+
+.stage-lyrics-overlay .lyric-synced-progress {
+  background-image: linear-gradient(90deg, #93c5fd, #2563eb 55%, #38bdf8);
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.65);
+}
+
+.stage-lyrics-status-wrap {
+  display: flex;
+  justify-content: center;
+}
+
+.stage-lyrics-status {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid rgba(147, 197, 253, 0.25);
+  background: rgba(3, 7, 23, 0.55);
+  padding: 0.3rem 0.9rem;
+  color: #dbeafe;
+  font-family: var(--font-sans);
+  font-size: clamp(0.72rem, 1.1vw, 0.9rem);
+  font-weight: 600;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
+  backdrop-filter: blur(6px);
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .stage-lyrics-line-wrap {
+    animation: none;
+  }
+
   .lyric-fill {
     animation: none;
     transition: none !important;

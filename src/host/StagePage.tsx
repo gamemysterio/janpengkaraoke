@@ -531,6 +531,7 @@ function StageView({
             {stageLyrics.enabled && (
               <KaraokeLyrics
                 key={playing.id}
+                variant="overlay"
                 showTimingOffset={false}
                 delayMsOverride={overlayDelayMs}
                 displayMode={stageLyrics.mode}

@@ -20,10 +20,12 @@ interface KaraokeLyricsProps {
   t: Translate;
   onClose: () => void;
   /**
-   * "fullscreen" covers the whole stage (default).
-   * "embedded" renders as a self-contained panel inside a card, e.g. the phone remote.
+   * "embedded" renders a self-contained lyrics panel inside a card (phone remote
+   * and inline guest preview).
+   * "overlay" draws the timed line straight over the stage video, with no panel
+   * or window swap; the video stays visible and clickable underneath.
    */
-  variant?: "fullscreen" | "embedded";
+  variant?: "embedded" | "overlay";
   /** Guest lyrics views show the timing nudge; the host stage overlay stays plain. */
   showTimingOffset?: boolean;
   /** Controlled per-song nudge from the guest card, so it can also drive the stage. */
@@ -111,7 +113,7 @@ export function KaraokeLyrics({
   isPlaying,
   t,
   onClose,
-  variant = "fullscreen",
+  variant = "embedded",
   showTimingOffset = false,
   delayMs: controlledDelayMs,
   onDelayMsChange,
@@ -182,11 +184,61 @@ export function KaraokeLyrics({
     setSearchOpen(false);
   };
 
-  const rootClass = `${
-    compact
-      ? "relative z-0 flex h-[440px] w-full flex-col overflow-hidden rounded-2xl border border-sky-400/20 text-white sm:h-[520px]"
-      : "absolute inset-0 z-30 flex flex-col overflow-hidden bg-[#030817] text-white"
-  } lyrics-panel lyrics-mode-${displayMode}`;
+  // Stage overlay: just the live karaoke line over the video, transparent and
+  // click-through so the YouTube player keeps working underneath.
+  if (variant === "overlay") {
+    const activeLine = timed && selected && activeIndex >= 0 ? selected.lines[activeIndex] : null;
+    const nextLine = activeLine && selected ? (selected.lines[activeIndex + 1] ?? null) : null;
+    const notice =
+      status === "loading"
+        ? t("lyrics.loading")
+        : status === "error"
+          ? t("lyrics.errorTitle")
+          : !selected
+            ? t("lyrics.emptyTitle")
+            : !timed
+              ? t("lyrics.sourcePlain")
+              : activeIndex < 0
+                ? t("lyrics.intro")
+                : null;
+
+    return (
+      <div
+        role="region"
+        aria-label={t("lyrics.title")}
+        data-variant="overlay"
+        data-testid="stage-lyrics-overlay"
+        data-lyrics-mode={displayMode}
+        className={`stage-lyrics-overlay lyrics-panel lyrics-mode-${displayMode} pointer-events-none absolute inset-0 z-30 flex flex-col justify-end overflow-hidden px-3 pb-[clamp(2.25rem,8.5vh,4.5rem)] text-center text-white select-none`}
+      >
+        {activeLine ? (
+          <div
+            key={`${activeIndex}-${selectedKey}`}
+            data-testid="stage-lyrics-current"
+            className="stage-lyrics-line-wrap mx-auto w-full max-w-[min(94%,78rem)]"
+          >
+            <div className="stage-lyrics-line lyric-line-active font-display font-bold tracking-tight">
+              <ActiveKaraokeLine
+                line={activeLine}
+                nextLine={nextLine}
+                elapsed={lyricElapsed}
+                isPlaying={isPlaying}
+                mode={displayMode}
+              />
+            </div>
+          </div>
+        ) : notice ? (
+          <div className="stage-lyrics-status-wrap">
+            <span data-testid="stage-lyrics-status" className="stage-lyrics-status">
+              {notice}
+            </span>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  const rootClass = `relative z-0 flex h-[440px] w-full flex-col overflow-hidden rounded-2xl border border-sky-400/20 text-white sm:h-[520px] lyrics-panel lyrics-mode-${displayMode}`;
 
   return (
     <div
