@@ -60,6 +60,7 @@ import { GuestSongsTab } from "../guest/GuestSongsTab";
 import { GuestQueueTab } from "../guest/GuestQueueTab";
 import { GuestControlsTab } from "../guest/GuestControlsTab";
 import { FloatingReactionsLayer } from "../components/FloatingReaction";
+import { buildGuestStagePath } from "../guest/stageLink";
 import type { GuestFloatingReaction, GuestSongMeta } from "../guest/types";
 
 const HOST_ID_PATTERN = /^[A-Za-z0-9_-]{4,64}$/;
@@ -670,7 +671,13 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
       {/* Compact app bar */}
       <header className="sticky top-0 z-40 border-b border-white/10 bg-night-950/85 backdrop-blur-xl">
         <div className="mx-auto flex w-full max-w-xl items-center gap-2 px-4 py-2.5">
-          <Link to="/" className="flex min-w-0 items-center gap-2.5">
+          <Link
+            to={buildGuestStagePath(hostId, groupNumber, qrToken)}
+            data-testid="guest-home-logo"
+            aria-label={t("guest.openStage", { n: groupNumber })}
+            title={t("guest.openStage", { n: groupNumber })}
+            className="flex min-w-0 items-center gap-2.5"
+          >
             <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-brand-500 to-violet-400 text-white shadow-lg shadow-brand-500/30">
               <Mic2 size={18} strokeWidth={2.4} />
             </span>
