@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Loader2, Pause, Play, SkipBack, SkipForward, Sparkles, Volume2, VolumeX, Waves } from "lucide-react";
-import type { PublicPlaybackState, PublicQueueItem } from "../db/types";
+import type {
+  LyricsDisplayMode,
+  PublicPlaybackState,
+  PublicQueueItem,
+  StageLyricsConfig,
+} from "../db/types";
 import type { Translate } from "../i18n/i18n";
 import { formatDuration } from "../lib/format";
 import { GUEST_REACTIONS, type GuestReaction, type GuestStageAction } from "../net/protocol";
@@ -20,6 +25,11 @@ interface GuestControlsTabProps {
   onControl: (action: Exclude<GuestStageAction, "volume">) => void;
   onVolume: (value: number) => void;
   onReaction: (emoji: GuestReaction) => void;
+  /** Lyrics style + stage overlay controls, owned by the guest room. */
+  lyricsMode: LyricsDisplayMode;
+  onLyricsModeChange: (mode: LyricsDisplayMode) => void;
+  stageLyrics: StageLyricsConfig | null;
+  onStageLyricsChange: (config: StageLyricsConfig) => boolean;
 }
 
 const VOLUME_SEND_GAP_MS = 110;
@@ -36,6 +46,10 @@ export function GuestControlsTab({
   onControl,
   onVolume,
   onReaction,
+  lyricsMode,
+  onLyricsModeChange,
+  stageLyrics,
+  onStageLyricsChange,
 }: GuestControlsTabProps) {
   const stageVolume = Math.min(100, Math.max(0, Math.round(playback?.volume ?? 85)));
   const [draftVolume, setDraftVolume] = useState(stageVolume);
@@ -293,8 +307,18 @@ export function GuestControlsTab({
         </div>
       </section>
 
-      {/* Lyrics (off by default) */}
-      <GuestLyricsSection t={t} queue={queue} playing={playing} playback={playback} />
+      {/* Lyrics (phone switch off by default, plus web-stage overlay switch and display modes) */}
+      <GuestLyricsSection
+        t={t}
+        queue={queue}
+        playing={playing}
+        playback={playback}
+        lyricsMode={lyricsMode}
+        onLyricsModeChange={onLyricsModeChange}
+        stageLyrics={stageLyrics}
+        online={online}
+        onStageLyricsChange={onStageLyricsChange}
+      />
 
       {/* Volume */}
       <section className="glass rounded-3xl p-4 sm:p-5">

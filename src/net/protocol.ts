@@ -1,4 +1,4 @@
-import type { PresenceGuest, PublicSnapshot, VideoInfo } from "../db/types";
+import type { LyricsDisplayMode, PresenceGuest, PublicSnapshot, VideoInfo } from "../db/types";
 
 /* ------------------------------------------------------------------ */
 /* Shared message shapes for the WebSocket relay (src + server)        */
@@ -28,6 +28,18 @@ export type GuestToHostMessage =
   | {
       kind: "REACTION";
       emoji: string;
+    }
+  /** Ask the host for a fresh snapshot (on entry, reconnect and periodic refresh). */
+  | {
+      kind: "SYNC";
+    }
+  /** Guest phone controls the stage's lyrics overlay on/off, style and timing nudge. */
+  | {
+      kind: "LYRICS";
+      enabled: boolean;
+      mode: LyricsDisplayMode;
+      delayMs?: number;
+      songId?: string | null;
     };
 
 export type HostToGuestMessage =

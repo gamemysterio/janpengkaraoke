@@ -18,6 +18,8 @@
   --color-gold-400: #ffd166;
   --color-gold-500: #f6b73c;
 
+  --color-aqua-200: #99f6e4;
+  --color-aqua-300: #5eead4;
   --color-aqua-400: #2dd4bf;
   --color-violet-400: #a78bfa;
 }
@@ -653,10 +655,57 @@
   }
 }
 
+/* ---- Lyrics display modes (Karaoke Overlay / Lyric Overlay / Word / Synced) ---- */
+.lyrics-panel {
+  isolation: isolate;
+}
+
+/* Karaoke Overlay: flowing wipe/sweep across the whole active line. */
+.lyrics-panel[data-lyrics-mode="karaoke"] .lyric-line-active .lyric-wipe-fill {
+  text-shadow: 0 0 26px rgba(56, 189, 248, 0.5);
+}
+
+/* Lyric Overlay: clean, bright line without any moving fill. */
+.lyrics-panel[data-lyrics-mode="lyric"] .lyric-line-active .lyric-active-plain {
+  text-shadow:
+    0 2px 26px rgba(56, 189, 248, 0.42),
+    0 0 2px rgba(255, 255, 255, 0.28);
+}
+
+/* Word-by-word Highlight: each timed word lights up in its own slice. */
+.lyric-word {
+  position: relative;
+}
+
+.lyric-word-fill {
+  text-shadow: 0 0 18px rgba(34, 211, 238, 0.55);
+}
+
+/* Synced Lyrics: timed line plus a progress bar showing how far through it is. */
+.lyric-synced-track {
+  width: min(240px, 72%);
+  height: 4px;
+  background: rgba(148, 163, 184, 0.22);
+}
+
+.lyric-synced-progress {
+  background-image: linear-gradient(90deg, #38bdf8, #22d3ee 55%, #a78bfa);
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.5);
+  transition: width 280ms linear;
+}
+
+.lyric-synced-active {
+  text-shadow: 0 2px 22px rgba(56, 189, 248, 0.36);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .lyric-fill {
     animation: none;
     transition: none !important;
+  }
+
+  .lyric-synced-progress {
+    transition: none;
   }
 
   .guest-float {

@@ -1,5 +1,6 @@
 import { GROUP_COUNT } from "./schema";
 import { createInitialState, DEFAULT_SETTINGS, normalizeSettings, VIDEO_ID_PATTERN } from "../queue/engine";
+import { parseStageLyricsByGroup } from "../lib/lyricsDisplay";
 import type {
   HostGroupRow,
   HostSettings,
@@ -183,18 +184,24 @@ export function parseHostState(raw: unknown): HostState | null {
     groups,
     queue,
     logs,
+    stageLyricsByGroup: parseStageLyricsByGroup(raw.stageLyricsByGroup),
   };
 }
 
-export function loadHostState(): HostState {
+/** Returns the saved host snapshot, or null when nothing valid is stored. */
+export function loadStoredHostState(): HostState | null {
   try {
-    if (typeof window === "undefined") return createInitialState();
+    if (typeof window === "undefined") return null;
     const raw = window.localStorage.getItem(HOST_STORAGE_KEY);
-    if (!raw) return createInitialState();
-    return parseHostState(JSON.parse(raw)) ?? createInitialState();
+    if (!raw) return null;
+    return parseHostState(JSON.parse(raw));
   } catch {
-    return createInitialState();
+    return null;
   }
+}
+
+export function loadHostState(): HostState {
+  return loadStoredHostState() ?? createInitialState();
 }
 
 /** Persists the snapshot; returns false when storage is full or blocked. */

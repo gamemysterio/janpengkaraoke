@@ -4,7 +4,7 @@
  * delay moves them earlier. The adjustment is remembered per song on the device.
  */
 
-export const LYRICS_OFFSET_LIMIT_MS = 10_000;
+export const LYRICS_OFFSET_LIMIT_MS = 60_000;
 export const LYRICS_OFFSET_FINE_STEP_MS = 100;
 export const LYRICS_OFFSET_COARSE_STEP_MS = 500;
 export const LYRICS_OFFSET_STORAGE_KEY = "janpengkaraoke.lyricsOffset.v1";
@@ -16,7 +16,7 @@ export interface LyricsOffsetStorage {
   setItem(key: string, value: string): void;
 }
 
-/** Keeps offsets on a 50 ms grid within ±10 seconds. */
+/** Keeps offsets on a 50 ms grid within ±60 seconds (1 minute). */
 export function clampLyricsOffsetMs(value: number): number {
   if (!Number.isFinite(value)) return 0;
   const rounded = Math.round(value / 50) * 50;

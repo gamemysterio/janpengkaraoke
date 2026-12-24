@@ -13,6 +13,9 @@ import "./index.css";
 
 import App from "./App";
 import { LanguageProvider } from "./i18n/i18n";
+import { installPwaRefresh } from "./lib/pwaRefresh";
+
+installPwaRefresh();
 
 const container = document.getElementById("root");
 if (!container) throw new Error("Root element #root not found");

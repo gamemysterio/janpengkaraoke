@@ -75,6 +75,19 @@ export interface SystemLogRow {
   createdAt: string;
 }
 
+/** How timed lyrics are drawn on the guest phone and stage overlay. */
+export type LyricsDisplayMode = "karaoke" | "lyric" | "word" | "synced";
+
+/** Guest-controlled lyrics overlay for one stage, persisted with the host state. */
+export interface StageLyricsConfig {
+  enabled: boolean;
+  mode: LyricsDisplayMode;
+  /** Timing nudge for the song currently on stage (ms; positive = later). */
+  delayMs: number;
+  /** Queue item the delay belongs to; ignored once another song starts. */
+  songId: string | null;
+}
+
 /** Full local-first snapshot stored in localStorage. */
 export interface HostState {
   version: 1;
@@ -84,6 +97,8 @@ export interface HostState {
   groups: HostGroupRow[];
   queue: QueueItemRow[];
   logs: SystemLogRow[];
+  /** Per-stage lyrics overlay settings changed from the host or guest phones. */
+  stageLyricsByGroup: Record<number, StageLyricsConfig>;
 }
 
 export interface VideoInfo {
@@ -173,5 +188,7 @@ export interface PublicSnapshot {
   nearEndByGroup?: Record<number, string | null>;
   /** Transient playback position/volume, one entry per stage. */
   playbackByGroup?: Record<number, PublicPlaybackState>;
+  /** Guest-controlled lyrics overlay per stage (on/off, style, timing nudge). */
+  stageLyricsByGroup?: Record<number, StageLyricsConfig>;
   updatedAt: string;
 }

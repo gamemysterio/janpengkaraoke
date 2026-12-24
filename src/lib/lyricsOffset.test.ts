@@ -32,9 +32,13 @@ describe("lyrics timing offset", () => {
     expect(applyLyricsOffset(Number.NaN, 500)).toBe(-0.5);
   });
 
-  it("clamps offsets to ±10 seconds and rounds to a 50 ms grid", () => {
+  it("clamps offsets to ±60 seconds (1 minute) and rounds to a 50 ms grid", () => {
+    expect(LYRICS_OFFSET_LIMIT_MS).toBe(60_000);
     expect(clampLyricsOffsetMs(120)).toBe(100);
     expect(clampLyricsOffsetMs(-120)).toBe(-100);
+    expect(clampLyricsOffsetMs(30_000)).toBe(30_000);
+    expect(clampLyricsOffsetMs(-45_000)).toBe(-45_000);
+    expect(clampLyricsOffsetMs(61_000)).toBe(LYRICS_OFFSET_LIMIT_MS);
     expect(clampLyricsOffsetMs(100_000)).toBe(LYRICS_OFFSET_LIMIT_MS);
     expect(clampLyricsOffsetMs(-100_000)).toBe(-LYRICS_OFFSET_LIMIT_MS);
     expect(clampLyricsOffsetMs(Number.NaN)).toBe(0);

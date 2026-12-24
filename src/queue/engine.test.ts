@@ -660,6 +660,27 @@ describe("localStorage snapshot parsing", () => {
     expect(repaired?.groups[9].groupNumber).toBe(10);
     expect(repaired?.queue).toEqual([]);
   });
+
+  it("keeps guest-controlled stage lyrics in the host snapshot, backup and public state", () => {
+    const state = createInitialState(NOW);
+    expect(state.stageLyricsByGroup).toEqual({});
+    // Older saved snapshots without the field still parse and get an empty map.
+    const legacy = { ...state } as Record<string, unknown>;
+    delete legacy.stageLyricsByGroup;
+    expect(parseHostState(legacy)?.stageLyricsByGroup).toEqual({});
+
+    const withLyrics: HostState = {
+      ...state,
+      stageLyricsByGroup: {
+        1: { enabled: true, mode: "word", delayMs: 59_500, songId: "item-1" },
+        4: { enabled: false, mode: "synced", delayMs: -60_000, songId: null },
+      },
+    };
+    expect(parseBackup(serializeBackup(withLyrics))?.stageLyricsByGroup).toEqual(withLyrics.stageLyricsByGroup);
+
+    const snapshot = buildPublicSnapshot(withLyrics, [], null, {});
+    expect(snapshot.stageLyricsByGroup).toEqual(withLyrics.stageLyricsByGroup);
+  });
 });
 
 describe("public snapshot played history", () => {

@@ -27,7 +27,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { translateNotice, useI18n } from "../i18n/i18n";
-import type { PublicQueueItem, PublicSnapshot } from "../db/types";
+import type { LyricsDisplayMode, PublicQueueItem, PublicSnapshot, StageLyricsConfig } from "../db/types";
 import {
   loadGuestIdentity,
   saveGuestIdentity,
@@ -48,6 +48,11 @@ import { formatDuration } from "../lib/format";
 import { LanguageToggle } from "../components/LanguageToggle";
 import { InstallButton } from "../components/InstallButton";
 import { KaraokeLyrics } from "../components/KaraokeLyrics";
+import {
+  loadLyricsDisplayMode,
+  normalizeLyricsDisplayMode,
+  saveLyricsDisplayMode,
+} from "../lib/lyricsDisplay";
 import { haptic } from "../lib/native";
 import { GuestBottomNav, type GuestTab } from "../guest/GuestBottomNav";
 import { GuestNowPlaying } from "../guest/GuestNowPlaying";
@@ -194,7 +199,13 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
   const [busyVideoId, setBusyVideoId] = useState<string | null>(null);
   const busyRef = useRef(false);
   const [lyricsSong, setLyricsSong] = useState<GuestSongMeta | null>(null);
+  const [lyricsMode, setLyricsModeState] = useState<LyricsDisplayMode>(() => loadLyricsDisplayMode());
   const [floatingReactions, setFloatingReactions] = useState<GuestFloatingReaction[]>([]);
+  const setLyricsMode = useCallback((mode: LyricsDisplayMode) => {
+    const next = normalizeLyricsDisplayMode(mode);
+    setLyricsModeState(next);
+    saveLyricsDisplayMode(next);
+  }, []);
 
   const [notice, setNotice] = useState<GuestNotice | null>(null);
   const noticeSeq = useRef(0);
@@ -219,6 +230,13 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
   }, []);
 
   useEffect(() => clearPendingTimer, [clearPendingTimer]);
+
+  /** Asks the host for a fresh snapshot; works when idle and while songs play. */
+  const requestSync = useCallback((): boolean => {
+    const relay = relayRef.current;
+    if (!relay || !relay.isOpen()) return false;
+    return relay.send({ type: "TO_HOST", data: { kind: "SYNC" } satisfies GuestToHostMessage });
+  }, []);
 
   const removeFloatingReaction = useCallback((id: string) => {
     setFloatingReactions((list) => list.filter((item) => item.id !== id));
@@ -264,9 +282,12 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
         switch (message.type) {
           case "WELCOME":
             setRelayStatus("connected");
+            // Entry/reconnect refresh: pull the current room even if nothing has changed.
+            requestSync();
             break;
           case "HOST_STATUS":
             setHostOnline(Boolean(message.online));
+            if (message.online) requestSync();
             break;
           case "FROM_HOST": {
             const data = message.data;
@@ -320,7 +341,47 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
       awaitingRef.current = false;
       busyRef.current = false;
     };
-  }, [hostId, groupNumber, qrToken, joinedName, identity.clientId, clearPendingTimer, pushNotice]);
+  }, [hostId, groupNumber, qrToken, joinedName, identity.clientId, clearPendingTimer, pushNotice, requestSync]);
+
+  // ---- Refresh on entry/return and continuously, busy or idle ------------
+  useEffect(() => {
+    if (!joinedName) return;
+    let lastForcedReconnect = 0;
+    const forceReconnect = () => {
+      const now = Date.now();
+      if (now - lastForcedReconnect < 4_000) return;
+      lastForcedReconnect = now;
+      relayRef.current?.reconnect();
+    };
+    const onOnline = () => forceReconnect();
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) forceReconnect();
+      else requestSync();
+    };
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      const relay = relayRef.current;
+      if (!relay || !relay.isOpen()) forceReconnect();
+      else requestSync();
+    };
+    const onFocus = () => {
+      requestSync();
+    };
+    window.addEventListener("online", onOnline);
+    window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
+    const heartbeat = window.setInterval(() => {
+      if (relayRef.current?.isOpen()) requestSync();
+    }, 20_000);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.clearInterval(heartbeat);
+    };
+  }, [joinedName, requestSync]);
 
   // ---- Host notices ----------------------------------------------------
   noticeTranslatorRef.current = (data: NoticeData) => {
@@ -373,6 +434,12 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
       snapshot.settings.maxQueuePerGroup > 0 &&
       queue.length >= snapshot.settings.maxQueuePerGroup,
   );
+  const stageLyrics = snapshot?.stageLyricsByGroup?.[groupNumber] ?? null;
+
+  // Whenever the host becomes reachable again, pull the latest room immediately.
+  useEffect(() => {
+    if (canReachHost) requestSync();
+  }, [canReachHost, requestSync]);
 
   // ---- Name gate -------------------------------------------------------
   const saveName = (raw: string): boolean => {
@@ -486,6 +553,31 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
     }
     haptic("light");
   };
+
+  /** Toggles/styles the web-stage lyrics overlay; host persists and rebroadcasts it. */
+  const sendStageLyrics = useCallback(
+    (config: StageLyricsConfig): boolean => {
+      const relay = relayRef.current;
+      if (!canReachHost || !relay || !relay.isOpen()) {
+        pushNotice(tRef.current("guest.controlDisabledOffline"), "error");
+        return false;
+      }
+      const sent = relay.send({
+        type: "TO_HOST",
+        data: {
+          kind: "LYRICS",
+          enabled: config.enabled,
+          mode: config.mode,
+          delayMs: config.delayMs,
+          songId: config.songId,
+        } satisfies GuestToHostMessage,
+      });
+      if (!sent) pushNotice(tRef.current("guest.controlDisabledOffline"), "error");
+      else haptic("light");
+      return sent;
+    },
+    [canReachHost, pushNotice],
+  );
 
   const openLyrics = (song: GuestSongMeta) => {
     setLyricsSong(song);
@@ -704,6 +796,10 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
               onControl={(action) => sendStageControl(action)}
               onVolume={(value) => sendStageControl("volume", value)}
               onReaction={sendReaction}
+              lyricsMode={lyricsMode}
+              onLyricsModeChange={setLyricsMode}
+              stageLyrics={stageLyrics}
+              onStageLyricsChange={sendStageLyrics}
             />
           )}
         </main>
@@ -759,6 +855,7 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
           <KaraokeLyrics
             key={lyricsSong.videoId}
             showTimingOffset
+            displayMode={lyricsMode}
             title={lyricsSong.title}
             artist={lyricsSong.artist}
             durationSeconds={lyricsSong.durationSeconds}

@@ -15,6 +15,8 @@ export interface RelayHandle {
   close: () => void;
   isOpen: () => boolean;
   latency: () => number | null;
+  /** Drops a stale socket and reconnects immediately (used when returning to the app). */
+  reconnect: () => void;
 }
 
 /** ws(s)://<current-host>/ws unless VITE_RELAY_URL points elsewhere (e.g. Capacitor builds). */
@@ -170,6 +172,23 @@ export function openRelay(options: RelayOptions): RelayHandle {
       } catch {
         /* ignore */
       }
+    },
+    reconnect(): void {
+      if (closed) return;
+      if (retryTimer !== undefined) {
+        window.clearTimeout(retryTimer);
+        retryTimer = undefined;
+      }
+      attempt = 0;
+      const previous = socket;
+      socket = null;
+      stopHeartbeat();
+      try {
+        previous?.close();
+      } catch {
+        /* ignore */
+      }
+      connect();
     },
     isOpen(): boolean {
       return socket !== null && socket.readyState === WebSocket.OPEN;

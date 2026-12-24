@@ -70,6 +70,7 @@ export function createInitialState(now: number = Date.now(), hostName = "Janpeng
       lastPlayedAt: null,
     })),
     queue: [],
+    stageLyricsByGroup: {},
     logs: [
       {
         id: 1,
@@ -762,6 +763,7 @@ export function buildPublicSnapshot(
     history,
     nearEndItemId,
     ...(nearEndByGroup ? { nearEndByGroup } : {}),
+    stageLyricsByGroup: state.stageLyricsByGroup ?? {},
     updatedAt: state.profile.updatedAt,
   };
 }

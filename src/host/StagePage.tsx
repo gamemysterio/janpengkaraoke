@@ -25,7 +25,8 @@ import { KaraokeLyrics } from "../components/KaraokeLyrics";
 import { FloatingReactionsLayer } from "../components/FloatingReaction";
 import type { GuestFloatingReaction } from "../guest/types";
 import { formatDuration } from "../lib/format";
-import type { QueueItemRow } from "../db/types";
+import type { QueueItemRow, StageLyricsConfig } from "../db/types";
+import { defaultStageLyricsConfig } from "../lib/lyricsDisplay";
 import { GROUP_COUNT } from "../db/schema";
 import { approvedItems, historyItems, pendingItems, playingItem } from "../queue/engine";
 import { haptic } from "../lib/native";
@@ -61,6 +62,7 @@ function StagePanel({ groupNumber, active }: { groupNumber: number; active: bool
     playPrevious,
     handleVideoEnded,
     subscribeStageCommand,
+    setStageLyrics,
     subscribeStageReaction,
     reportStagePlayback,
   } = useHost();
@@ -72,6 +74,8 @@ function StagePanel({ groupNumber, active }: { groupNumber: number; active: bool
     [state.queue, groupNumber],
   );
   const nearEndItemId = nearEndByGroup[groupNumber] ?? null;
+  const stageLyrics = state.stageLyricsByGroup?.[groupNumber] ?? defaultStageLyricsConfig();
+  const overlayDelayMs = playing && stageLyrics.songId === playing.id ? stageLyrics.delayMs : 0;
 
   const [progress, setProgress] = useState({ elapsed: 0, duration: 0 });
   const [videoError, setVideoError] = useState<{ id: string; code: number } | null>(null);
@@ -327,6 +331,10 @@ function StagePanel({ groupNumber, active }: { groupNumber: number; active: bool
       nearEndActive={nearEndActive}
       floatingReactions={floatingReactions}
       onReactionDone={removeFloatingReaction}
+      stageLyrics={stageLyrics}
+      overlayDelayMs={overlayDelayMs}
+      onToggleStageLyrics={() => setStageLyrics(groupNumber, { enabled: !stageLyrics.enabled })}
+      onCloseStageLyrics={() => setStageLyrics(groupNumber, { enabled: false })}
       />
     </div>
   );
@@ -378,6 +386,11 @@ interface StageViewProps {
   nearEndActive: boolean;
   floatingReactions: GuestFloatingReaction[];
   onReactionDone: (id: string) => void;
+  /** Persisted per-stage lyrics overlay settings (host button or guest phone). */
+  stageLyrics: StageLyricsConfig;
+  overlayDelayMs: number;
+  onToggleStageLyrics: () => void;
+  onCloseStageLyrics: () => void;
 }
 
 function StageView({
@@ -411,13 +424,11 @@ function StageView({
   nearEndActive,
   floatingReactions,
   onReactionDone,
+  stageLyrics,
+  overlayDelayMs,
+  onToggleStageLyrics,
+  onCloseStageLyrics,
 }: StageViewProps) {
-  const [lyricsOpen, setLyricsOpen] = useState(false);
-
-  useEffect(() => {
-    if (!playing) setLyricsOpen(false);
-  }, [playing]);
-
   useEffect(() => {
     if (!playing || activeError) return;
     if (notifyBeforeEndSec <= 0 || progress.duration <= 0) return;
@@ -517,16 +528,19 @@ function StageView({
                 </div>
               </div>
             )}
-            {lyricsOpen && (
+            {stageLyrics.enabled && (
               <KaraokeLyrics
                 key={playing.id}
+                showTimingOffset={false}
+                delayMsOverride={overlayDelayMs}
+                displayMode={stageLyrics.mode}
                 title={playing.songTitle}
                 artist={playing.artistName}
                 durationSeconds={playing.durationSeconds || duration}
                 elapsed={progress.elapsed}
                 isPlaying={isPlaying}
                 t={t}
-                onClose={() => setLyricsOpen(false)}
+                onClose={onCloseStageLyrics}
               />
             )}
           </>
@@ -668,18 +682,19 @@ function StageView({
 
         <button
           type="button"
-          onClick={() => setLyricsOpen((open) => !open)}
+          onClick={onToggleStageLyrics}
           disabled={!playing}
-          aria-pressed={Boolean(playing) && lyricsOpen}
+          aria-pressed={stageLyrics.enabled}
           aria-label={t("lyrics.open")}
-          title={!playing ? t("lyrics.noSong") : lyricsOpen ? t("lyrics.close") : t("lyrics.open")}
+          title={!playing ? t("lyrics.noSong") : stageLyrics.enabled ? t("lyrics.close") : t("lyrics.open")}
+          data-testid="stage-lyrics-toggle"
           className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 disabled:cursor-not-allowed disabled:opacity-40 ${
-            playing && lyricsOpen
+            stageLyrics.enabled
               ? "border-sky-400/60 bg-sky-500/25 text-white shadow-[0_0_18px_rgba(56,189,248,0.28)]"
               : "border-white/10 bg-white/5 text-slate-100 hover:border-sky-400/40 hover:bg-sky-500/15 hover:text-white"
           }`}
         >
-          <MicVocal size={14} className={playing && lyricsOpen ? "text-sky-200" : "text-sky-300"} />
+          <MicVocal size={14} className={stageLyrics.enabled ? "text-sky-200" : "text-sky-300"} />
           <span>{t("lyrics.open")}</span>
         </button>
 

@@ -14,11 +14,25 @@ import type {
   PresenceGuest,
   PublicPlaybackState,
   QueueItemRow,
+  StageLyricsConfig,
   VideoInfo,
 } from "../db/types";
 import type { GuestFloatingReaction } from "../guest/types";
-import { loadHostState, parseBackup, saveHostState, serializeBackup } from "../db/localDb";
+import {
+  HOST_STORAGE_KEY,
+  loadHostState,
+  loadStoredHostState,
+  parseBackup,
+  saveHostState,
+  serializeBackup,
+} from "../db/localDb";
 import { GROUP_COUNT } from "../db/schema";
+import {
+  defaultStageLyricsConfig,
+  mergeStageLyricsConfig,
+  normalizeLyricsDisplayMode,
+  stageLyricsConfigsEqual,
+} from "../lib/lyricsDisplay";
 import {
   advanceQueue,
   autoStartIdleStages,
@@ -55,6 +69,24 @@ import { formatTimestampForFile } from "../lib/format";
 export type HostConnStatus = "connecting" | "online" | "offline";
 
 const ACTIVE_STAGE_KEY = "janpengkaraoke.activeStage";
+/** Keeps the live snapshot flowing even while nobody is requesting songs. */
+export const HOST_SYNC_INTERVAL_MS = 20_000;
+
+/** Key-order-independent state signature so refreshes only write real changes. */
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === "object") {
+    const source = value as Record<string, unknown>;
+    const result: Record<string, unknown> = {};
+    for (const key of Object.keys(source).sort()) result[key] = canonicalize(source[key]);
+    return result;
+  }
+  return value;
+}
+
+function hostStateSignature(state: HostState): string {
+  return JSON.stringify(canonicalize(state));
+}
 
 function loadActiveStage(): number {
   try {
@@ -103,6 +135,8 @@ interface HostContextValue {
   dismissToast: (id: number) => void;
   /** Stage panels subscribe here so a guest phone can drive their player. */
   subscribeStageCommand: (groupNumber: number, handler: (command: StageCommand) => void) => () => void;
+  /** Set one stage's lyrics overlay (on/off, style, timing) from host or guest. */
+  setStageLyrics: (groupNumber: number, patch: Partial<StageLyricsConfig>) => void;
   /** Stage panels subscribe here to render floating reactions for their group. */
   subscribeStageReaction: (groupNumber: number, handler: (reaction: GuestFloatingReaction) => void) => () => void;
   /** Each stage reports its live player state so guest phones can mirror it. */
@@ -136,6 +170,7 @@ export function HostProvider({ children }: { children: ReactNode }) {
   const [activeGroup, setActiveGroupState] = useState<number>(() => loadActiveStage());
   const [relayGeneration, setRelayGeneration] = useState(0);
   const relayRef = useRef<RelayHandle | null>(null);
+  const [syncTick, setSyncTick] = useState(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastSeq = useRef(0);
   const [playbackByGroup, setPlaybackByGroup] = useState<Record<number, PublicPlaybackState>>({});
@@ -241,6 +276,45 @@ export function HostProvider({ children }: { children: ReactNode }) {
     saveHostState(settled);
   }, []);
 
+  const setStageLyrics = useCallback(
+    (groupNumber: number, patch: Partial<StageLyricsConfig>) => {
+      const current = stateRef.current;
+      const previous = current.stageLyricsByGroup?.[groupNumber] ?? defaultStageLyricsConfig();
+      const next = mergeStageLyricsConfig(previous, patch);
+      if (stageLyricsConfigsEqual(previous, next)) return;
+      commit({
+        ...current,
+        stageLyricsByGroup: { ...(current.stageLyricsByGroup ?? {}), [groupNumber]: next },
+      });
+    },
+    [commit],
+  );
+
+  /**
+   * Re-reads the saved room so every entry/return and every guest sync sees the
+   * same current song, queue and overlay controls as the active tab. Missing or
+   * unreadable storage never replaces the live in-memory room.
+   */
+  const refreshFromStorage = useCallback(() => {
+    const current = stateRef.current;
+    const stored = loadStoredHostState();
+    if (stored) {
+      const settled = autoStartIdleStages(stored, Date.now());
+      if (hostStateSignature(settled) !== hostStateSignature(current)) {
+        const channelChanged =
+          settled.profile.relayChannelId !== current.profile.relayChannelId ||
+          settled.hostSecret !== current.hostSecret;
+        stateRef.current = settled;
+        setState(settled);
+        saveHostState(settled);
+        if (channelChanged) setRelayGeneration((generation) => generation + 1);
+      }
+    }
+    // Always request one broadcast: a guest may have joined or reconnected, and
+    // an idle stage still needs to prove the current snapshot is alive.
+    setSyncTick((tick) => tick + 1);
+  }, []);
+
   const handleGuestMessage = useCallback(
     (from: PresenceGuest, data: GuestToHostMessage) => {
       if (!data || typeof data !== "object") return;
@@ -291,6 +365,21 @@ export function HostProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      if (data.kind === "SYNC") {
+        refreshFromStorage();
+        return;
+      }
+
+      if (data.kind === "LYRICS") {
+        setStageLyrics(from.group, {
+          enabled: data.enabled === true,
+          mode: normalizeLyricsDisplayMode(data.mode),
+          delayMs: typeof data.delayMs === "number" ? data.delayMs : 0,
+          songId: typeof data.songId === "string" ? data.songId : null,
+        });
+        return;
+      }
+
       if (data.kind === "CONTROL") {
         if (data.action === "toggle" || data.action === "next" || data.action === "previous") {
           dispatchStageCommand(from.group, { action: data.action });
@@ -323,7 +412,7 @@ export function HostProvider({ children }: { children: ReactNode }) {
         });
       }
     },
-    [commit, dispatchStageCommand, dispatchStageReaction],
+    [commit, dispatchStageCommand, dispatchStageReaction, refreshFromStorage, setStageLyrics],
   );
 
   // ---- Relay connection (host owns the channel) -------------------------
@@ -349,7 +438,11 @@ export function HostProvider({ children }: { children: ReactNode }) {
         const message = raw as ServerMessage;
         switch (message.type) {
           case "WELCOME":
-            if (message.role === "host") setStatus("online");
+            if (message.role === "host") {
+              setStatus("online");
+              // Re-announce the current room immediately after every entry or reconnect.
+              setSyncTick((tick) => tick + 1);
+            }
             break;
           case "PRESENCE": {
             const list = Array.isArray(message.guests) ? message.guests : [];
@@ -372,7 +465,54 @@ export function HostProvider({ children }: { children: ReactNode }) {
     };
   }, [relayGeneration, commit, handleGuestMessage]);
 
-  // ---- Push every change to guest devices --------------------------------
+  // ---- Entry / return / multi-tab refresh --------------------------------
+  // Entering the site, coming back from another app or bfcache, reconnecting,
+  // focusing the tab or receiving a storage change reloads the room and pushes
+  // a fresh snapshot. Periodic ticks keep it flowing while guests are idle.
+  useEffect(() => {
+    let lastSoftRefresh = 0;
+    const softRefresh = () => {
+      const now = Date.now();
+      if (now - lastSoftRefresh < 1_500) return;
+      lastSoftRefresh = now;
+      refreshFromStorage();
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null) return;
+      if (event.key === HOST_STORAGE_KEY) refreshFromStorage();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState !== "visible") return;
+      refreshFromStorage();
+      if (!relayRef.current?.isOpen()) relayRef.current?.reconnect();
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      refreshFromStorage();
+      if (event.persisted) relayRef.current?.reconnect();
+    };
+    const onFocus = () => softRefresh();
+    const onOnline = () => {
+      relayRef.current?.reconnect();
+      refreshFromStorage();
+    };
+
+    window.addEventListener("storage", onStorage);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("online", onOnline);
+    const heartbeat = window.setInterval(refreshFromStorage, HOST_SYNC_INTERVAL_MS);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("online", onOnline);
+      window.clearInterval(heartbeat);
+    };
+  }, [refreshFromStorage]);
+
+  // ---- Push every change (and sync tick) to guest devices ---------------
   useEffect(() => {
     if (status !== "online") return;
     const activeNearEnd = nearEndByGroup[activeGroup] ?? null;
@@ -380,7 +520,7 @@ export function HostProvider({ children }: { children: ReactNode }) {
     if (Object.keys(playbackByGroup).length > 0) snapshot.playbackByGroup = playbackByGroup;
     const data: HostToGuestMessage = { kind: "STATE", state: snapshot };
     relayRef.current?.send({ type: "BROADCAST", data });
-  }, [state, guests, nearEndByGroup, activeGroup, status, playbackByGroup]);
+  }, [state, guests, nearEndByGroup, activeGroup, status, playbackByGroup, syncTick]);
 
   // ---- Actions -----------------------------------------------------------
   const renameHost = useCallback(
@@ -566,6 +706,7 @@ export function HostProvider({ children }: { children: ReactNode }) {
       pushToast,
       dismissToast,
       subscribeStageCommand,
+      setStageLyrics,
       subscribeStageReaction,
       reportStagePlayback,
       renameHost,
@@ -609,6 +750,7 @@ export function HostProvider({ children }: { children: ReactNode }) {
       pushToast,
       dismissToast,
       subscribeStageCommand,
+      setStageLyrics,
       subscribeStageReaction,
       reportStagePlayback,
       renameHost,

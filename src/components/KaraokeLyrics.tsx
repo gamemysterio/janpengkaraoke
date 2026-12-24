@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { MicVocal, Music2, RefreshCw, Search, X } from "lucide-react";
 import type { Translate } from "../i18n/i18n";
+import type { MessageKey } from "../i18n/messages";
+import type { LyricsDisplayMode } from "../db/types";
 import { formatDuration } from "../lib/format";
 import { findActiveLineIndex, type LyricsCandidate } from "../lib/lyrics";
 import { applyLyricsOffset } from "../lib/lyricsOffset";
@@ -24,7 +26,21 @@ interface KaraokeLyricsProps {
   variant?: "fullscreen" | "embedded";
   /** Guest lyrics views show the timing nudge; the host stage overlay stays plain. */
   showTimingOffset?: boolean;
+  /** Controlled per-song nudge from the guest card, so it can also drive the stage. */
+  delayMs?: number;
+  onDelayMsChange?: (nextDelayMs: number) => void;
+  /** Timing nudge supplied by a guest remote for the stage overlay (not adjustable here). */
+  delayMsOverride?: number;
+  /** How the active line is highlighted. Defaults to the classic karaoke wipe/sweep. */
+  displayMode?: LyricsDisplayMode;
 }
+
+const MODE_LABEL_KEYS: Record<LyricsDisplayMode, MessageKey> = {
+  karaoke: "lyrics.mode.karaoke",
+  lyric: "lyrics.mode.lyric",
+  word: "lyrics.mode.word",
+  synced: "lyrics.mode.synced",
+};
 
 function shortSourceName(candidate: LyricsCandidate): string {
   if (candidate.source === "lrclib") return "LRCLIB";
@@ -97,6 +113,10 @@ export function KaraokeLyrics({
   onClose,
   variant = "fullscreen",
   showTimingOffset = false,
+  delayMs: controlledDelayMs,
+  onDelayMsChange,
+  delayMsOverride = 0,
+  displayMode = "karaoke",
 }: KaraokeLyricsProps) {
   const compact = variant === "embedded";
   const [searchOpen, setSearchOpen] = useState(false);
@@ -112,8 +132,11 @@ export function KaraokeLyrics({
     manualQuery: activeManual,
   });
   /** Per-song timing nudge (guest views only): positive delays lyrics, negative brings them earlier. */
-  const [savedDelayMs, setDelayMs] = useLyricsOffset(title, artist, matchDuration);
-  const delayMs = showTimingOffset ? savedDelayMs : 0;
+  const [savedDelayMs, setSavedDelayMs] = useLyricsOffset(title, artist, matchDuration);
+  const hasControlledDelay = typeof controlledDelayMs === "number";
+  const timingDelayMs = hasControlledDelay ? (controlledDelayMs as number) : savedDelayMs;
+  const setTimingDelay = onDelayMsChange ?? setSavedDelayMs;
+  const delayMs = showTimingOffset ? timingDelayMs : delayMsOverride;
   const lyricElapsed = applyLyricsOffset(elapsed, delayMs);
 
   // A song with no lyrics at all opens the manual search right away.
@@ -159,15 +182,18 @@ export function KaraokeLyrics({
     setSearchOpen(false);
   };
 
-  const rootClass = compact
-    ? "relative z-0 flex h-[440px] w-full flex-col overflow-hidden rounded-2xl border border-sky-400/20 text-white sm:h-[520px]"
-    : "absolute inset-0 z-30 flex flex-col overflow-hidden bg-[#030817] text-white";
+  const rootClass = `${
+    compact
+      ? "relative z-0 flex h-[440px] w-full flex-col overflow-hidden rounded-2xl border border-sky-400/20 text-white sm:h-[520px]"
+      : "absolute inset-0 z-30 flex flex-col overflow-hidden bg-[#030817] text-white"
+  } lyrics-panel lyrics-mode-${displayMode}`;
 
   return (
     <div
       role="region"
       aria-label={t("lyrics.title")}
       data-variant={variant}
+      data-lyrics-mode={displayMode}
       className={rootClass}
       style={{
         backgroundImage:
@@ -412,6 +438,7 @@ export function KaraokeLyrics({
                         nextLine={nextLine}
                         elapsed={lyricElapsed}
                         isPlaying={isPlaying}
+                        mode={displayMode}
                       />
                     ) : (
                       <span className="block text-balance text-slate-100">{line.text}</span>
@@ -431,7 +458,7 @@ export function KaraokeLyrics({
               compact ? "px-3" : "px-4 sm:px-5"
             }`}
           >
-            <LyricsOffsetControl t={t} delayMs={delayMs} onChange={setDelayMs} />
+            <LyricsOffsetControl t={t} delayMs={delayMs} onChange={setTimingDelay} />
             <span className="hidden text-[10px] text-slate-500 lg:inline">{t("lyrics.offsetHint")}</span>
           </div>
         )}
@@ -449,6 +476,9 @@ export function KaraokeLyrics({
             </span>
             <span className={`chip shrink-0 ${selected.timed ? "bg-sky-500/15 text-sky-200" : "bg-white/5 text-slate-400"}`}>
               {lineTimingLabel(selected, t)}
+            </span>
+            <span data-testid="lyrics-mode-badge" className="chip shrink-0 bg-aqua-400/10 text-aqua-200">
+              {t(MODE_LABEL_KEYS[displayMode])}
             </span>
             <div className="ml-auto flex shrink-0 items-center gap-2">
               {timed &&
