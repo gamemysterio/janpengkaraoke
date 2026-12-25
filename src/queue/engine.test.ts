@@ -7,6 +7,7 @@ import {
   approvedItems,
   buildPublicSnapshot,
   createInitialState,
+  editQueueItem,
   historyItems,
   moveQueueItem,
   normalizeSettings,
@@ -15,6 +16,7 @@ import {
   playNextApproved,
   playingItem,
   rejectItem,
+  removeQueueItem,
   replayPreviousSong,
   reorderQueueGroup,
   requestSong,
@@ -631,6 +633,162 @@ describe("replayPreviousSong (guest previous button)", () => {
     const snapshot = buildPublicSnapshot(rewound, [], null, { 1: null, 2: null });
     expect(snapshot.queue.find((item) => item.songTitle === "G1-A")?.status).toBe("playing");
     expect(snapshot.queue.find((item) => item.songTitle === "G2-A")?.status).toBe("playing");
+  });
+});
+
+describe("guest queue editing (editQueueItem)", () => {
+  it("removes a waiting approved song without stopping the current one or touching other tables", () => {
+    const base = createInitialState(NOW);
+    const a = expectOk(
+      requestSong(base, input({ video: video({ youtubeVideoId: "aaaaaaaaaaa", songTitle: "A" }) }), NOW),
+    );
+    const b = expectOk(
+      requestSong(a.state, input({ video: video({ youtubeVideoId: "bbbbbbbbbbb", songTitle: "B" }) }), NOW + 1000),
+    );
+    const c = expectOk(
+      requestSong(b.state, input({ video: video({ youtubeVideoId: "ccccccccccc", songTitle: "C" }) }), NOW + 2000),
+    );
+    const other = expectOk(
+      requestSong(
+        c.state,
+        input({ groupNumber: 2, clientId: "guest_2", video: video({ youtubeVideoId: "ddddddddddd", songTitle: "G2" }) }),
+        NOW + 3000,
+      ),
+    );
+    let state = playItem(other.state, a.item.id, NOW + 4000);
+    state = playItem(state, other.item.id, NOW + 5000);
+    expect(playingItem(state.queue, 1)?.songTitle).toBe("A");
+    expect(playingItem(state.queue, 2)?.songTitle).toBe("G2");
+
+    const removed = editQueueItem(state, { groupNumber: 1, itemId: b.item.id, action: "remove" }, NOW + 6000);
+    expect(removed.ok).toBe(true);
+    if (!removed.ok) return;
+    expect(removed.action).toBe("remove");
+    expect(approvedItems(removed.state.queue, 1).map((item) => item.songTitle)).toEqual(["C"]);
+    expect(removed.state.queue.find((item) => item.id === b.item.id)).toMatchObject({
+      status: "rejected",
+      finishedAt: new Date(NOW + 6000).toISOString(),
+    });
+    expect(removed.state.logs.at(-1)?.logType).toBe("queue_removed");
+    expect(playingItem(removed.state.queue, 1)?.songTitle).toBe("A");
+    expect(playingItem(removed.state.queue, 2)?.songTitle).toBe("G2");
+    expect(approvedItems(removed.state.queue, 2).map((item) => item.songTitle)).toEqual([]);
+    // Removing again reports the item as gone instead of changing history twice.
+    const again = editQueueItem(removed.state, { groupNumber: 1, itemId: b.item.id, action: "remove" }, NOW + 7000);
+    expect(again).toMatchObject({ ok: false, reason: "ITEM_NOT_FOUND" });
+    expect(again.state).toBe(removed.state);
+  });
+
+  it("moves waiting songs inside their own status block and reports edge no-ops", () => {
+    let state = createInitialState(NOW);
+    const a = expectOk(
+      requestSong(state, input({ video: video({ youtubeVideoId: "aaaaaaaaaaa", songTitle: "A" }) }), NOW),
+    );
+    const b = expectOk(
+      requestSong(a.state, input({ video: video({ youtubeVideoId: "bbbbbbbbbbb", songTitle: "B" }) }), NOW + 1000),
+    );
+    const c = expectOk(
+      requestSong(b.state, input({ video: video({ youtubeVideoId: "ccccccccccc", songTitle: "C" }) }), NOW + 2000),
+    );
+    state = playItem(c.state, a.item.id, NOW + 3000);
+    expect(approvedItems(state.queue, 1).map((item) => item.songTitle)).toEqual(["B", "C"]);
+
+    const up = editQueueItem(state, { groupNumber: 1, itemId: c.item.id, action: "up" }, NOW + 4000);
+    expect(up.ok).toBe(true);
+    if (!up.ok) return;
+    expect(approvedItems(up.state.queue, 1).map((item) => item.songTitle)).toEqual(["C", "B"]);
+    expect(up.state.logs.at(-1)?.logType).toBe("queue_reordered");
+
+    // C is now first: another "up" is a no-op and does not rewrite state.
+    const edge = editQueueItem(up.state, { groupNumber: 1, itemId: c.item.id, action: "up" }, NOW + 5000);
+    expect(edge).toMatchObject({ ok: false, reason: "NO_CHANGE" });
+    expect(edge.state).toBe(up.state);
+
+    const down = editQueueItem(up.state, { groupNumber: 1, itemId: c.item.id, action: "down" }, NOW + 6000);
+    expect(down.ok).toBe(true);
+    if (!down.ok) return;
+    expect(approvedItems(down.state.queue, 1).map((item) => item.songTitle)).toEqual(["B", "C"]);
+    expect(playingItem(down.state.queue, 1)?.songTitle).toBe("A");
+
+    // The reordered queue is what the stage advances through.
+    const next = advanceQueue(down.state, "ended", NOW + 200_000, 1);
+    expect(playingItem(next.queue, 1)?.songTitle).toBe("B");
+  });
+
+  it("edits pending songs without letting them jump into the approved block", () => {
+    const base = withAutoApproveOff(createInitialState(NOW));
+    const p1 = expectOk(
+      requestSong(base, input({ video: video({ youtubeVideoId: "aaaaaaaaaaa", songTitle: "P1" }) }), NOW),
+    );
+    const p2 = expectOk(
+      requestSong(p1.state, input({ video: video({ youtubeVideoId: "bbbbbbbbbbb", songTitle: "P2" }) }), NOW + 1000),
+    );
+    const p3 = expectOk(
+      requestSong(p2.state, input({ video: video({ youtubeVideoId: "ccccccccccc", songTitle: "P3" }) }), NOW + 2000),
+    );
+    const approved = approveItem(p3.state, p1.item.id, NOW + 3000);
+
+    // P2 is the first pending row, so moving it up is outside its own block.
+    const edge = editQueueItem(approved, { groupNumber: 1, itemId: p2.item.id, action: "up" }, NOW + 4000);
+    expect(edge).toMatchObject({ ok: false, reason: "NO_CHANGE" });
+    expect(pendingItems(edge.state.queue).map((item) => item.songTitle)).toEqual(["P2", "P3"]);
+
+    const moved = editQueueItem(approved, { groupNumber: 1, itemId: p3.item.id, action: "up" }, NOW + 5000);
+    expect(moved.ok).toBe(true);
+    if (!moved.ok) return;
+    expect(pendingItems(moved.state.queue).map((item) => item.songTitle)).toEqual(["P3", "P2"]);
+    expect(approvedItems(moved.state.queue, 1).map((item) => item.songTitle)).toEqual(["P1"]);
+
+    const removed = editQueueItem(moved.state, { groupNumber: 1, itemId: p2.item.id, action: "remove" }, NOW + 6000);
+    expect(removed.ok).toBe(true);
+    if (!removed.ok) return;
+    expect(pendingItems(removed.state.queue).map((item) => item.songTitle)).toEqual(["P3"]);
+    expect(historyItems(removed.state.queue, 1).map((item) => item.songTitle)).toEqual(["P2"]);
+  });
+
+  it("refuses playing songs, finished songs and other tables' items", () => {
+    const base = createInitialState(NOW);
+    const a = expectOk(
+      requestSong(base, input({ video: video({ youtubeVideoId: "aaaaaaaaaaa", songTitle: "A" }) }), NOW),
+    );
+    const b = expectOk(
+      requestSong(a.state, input({ video: video({ youtubeVideoId: "bbbbbbbbbbb", songTitle: "B" }) }), NOW + 1000),
+    );
+    const g2 = expectOk(
+      requestSong(
+        b.state,
+        input({ groupNumber: 2, clientId: "guest_2", video: video({ youtubeVideoId: "ccccccccccc", songTitle: "G2" }) }),
+        NOW + 2000,
+      ),
+    );
+    let state = playItem(g2.state, a.item.id, NOW + 3000);
+    state = playItem(state, g2.item.id, NOW + 4000);
+
+    expect(editQueueItem(state, { groupNumber: 1, itemId: a.item.id, action: "remove" }, NOW)).toMatchObject({
+      ok: false,
+      reason: "ITEM_NOT_EDITABLE",
+    });
+    expect(editQueueItem(state, { groupNumber: 1, itemId: a.item.id, action: "up" }, NOW)).toMatchObject({
+      ok: false,
+      reason: "ITEM_NOT_EDITABLE",
+    });
+    // Group 1's phone cannot edit group 2's song, even though both are waiting.
+    const crossTable = editQueueItem(state, { groupNumber: 1, itemId: g2.item.id, action: "remove" }, NOW);
+    expect(crossTable).toMatchObject({ ok: false, reason: "ITEM_NOT_FOUND" });
+    expect(crossTable.state).toBe(state);
+    expect(editQueueItem(state, { groupNumber: 1, itemId: "missing", action: "up" }, NOW)).toMatchObject({
+      ok: false,
+      reason: "ITEM_NOT_FOUND",
+    });
+
+    // Once A has finished it has left the waiting queue and cannot be edited.
+    const ended = advanceQueue(state, "ended", NOW + 200_000, 1);
+    expect(playingItem(ended.queue, 1)?.songTitle).toBe("B");
+    const finished = editQueueItem(ended, { groupNumber: 1, itemId: a.item.id, action: "remove" }, NOW + 200_001);
+    expect(finished).toMatchObject({ ok: false, reason: "ITEM_NOT_FOUND" });
+
+    // removeQueueItem is the narrow engine primitive and leaves playing rows alone.
+    expect(removeQueueItem(ended, g2.item.id, NOW)).toBe(ended);
   });
 });
 

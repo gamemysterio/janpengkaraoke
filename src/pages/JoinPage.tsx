@@ -36,6 +36,7 @@ import {
 import { openRelay, resolveRelayUrl, type RelayHandle, type RelayStatus } from "../net/relayClient";
 import {
   isGuestReaction,
+  type GuestQueueAction,
   type GuestReaction,
   type GuestStageAction,
   type GuestToHostMessage,
@@ -387,10 +388,12 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
 
   // ---- Host notices ----------------------------------------------------
   noticeTranslatorRef.current = (data: NoticeData) => {
-    clearPendingTimer();
-    awaitingRef.current = false;
-    busyRef.current = false;
-    setBusyVideoId(null);
+    if (data.code === "REQUEST_ACCEPTED" || data.code === "REQUEST_PENDING" || data.code === "REQUEST_REJECTED") {
+      clearPendingTimer();
+      awaitingRef.current = false;
+      busyRef.current = false;
+      setBusyVideoId(null);
+    }
 
     const result = translateNotice(tRef.current, langRef.current, data);
     pushNotice(result.text, result.tone);
@@ -543,6 +546,15 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
   const sendStageControl = (action: GuestStageAction, value?: number) => {
     if (!canReachHost || !sendToHost({ kind: "CONTROL", action, value })) {
       pushNotice(t("guest.controlDisabledOffline"), "error");
+      return;
+    }
+    haptic("light");
+  };
+
+  /** Asks the host to remove or reorder one waiting song in this table's queue. */
+  const sendQueueEdit = (action: GuestQueueAction, itemId: string) => {
+    if (!canReachHost || !sendToHost({ kind: "QUEUE", action, itemId })) {
+      pushNotice(t("guest.queueEditOffline"), "error");
       return;
     }
     haptic("light");
@@ -831,6 +843,8 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
               playing={playingItem}
               nearEnd={nearEnd}
               clientId={identity.clientId}
+              online={canReachHost}
+              onEditQueue={sendQueueEdit}
               onBrowse={() => setTab("songs")}
             />
           )}

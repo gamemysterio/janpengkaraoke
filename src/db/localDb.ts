@@ -17,6 +17,7 @@ export const HOST_STORAGE_KEY = "janpengkaraoke.host.v1";
 export const GUEST_STORAGE_KEY = "janpengkaraoke.guest.v1";
 export const LANGUAGE_STORAGE_KEY = "janpengkaraoke.lang";
 export const SEARCH_HISTORY_STORAGE_KEY = "janpengkaraoke.searchHistory.v1";
+export const LIBRARY_VERSION_MODE_STORAGE_KEY = "janpengkaraoke.guestLibraryAllVersions.v1";
 
 const STATUSES: QueueStatus[] = ["pending", "approved", "playing", "completed", "rejected"];
 
@@ -278,6 +279,31 @@ export function loadLanguage(): Language {
 export function saveLanguage(language: Language): void {
   try {
     if (typeof window !== "undefined") window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+  } catch {
+    /* ignore */
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Guest library version preference (off = karaoke, on = all versions) */
+/* ------------------------------------------------------------------ */
+
+export function loadLibraryAllVersions(): boolean {
+  try {
+    if (typeof window !== "undefined") {
+      return window.localStorage.getItem(LIBRARY_VERSION_MODE_STORAGE_KEY) === "1";
+    }
+  } catch {
+    /* storage blocked: keep the default karaoke-only mode */
+  }
+  return false;
+}
+
+export function saveLibraryAllVersions(allVersions: boolean): void {
+  try {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(LIBRARY_VERSION_MODE_STORAGE_KEY, allVersions ? "1" : "0");
+    }
   } catch {
     /* ignore */
   }

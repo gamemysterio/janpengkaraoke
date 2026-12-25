@@ -40,6 +40,7 @@ import {
   approveItem,
   approvedItems,
   buildPublicSnapshot,
+  editQueueItem,
   groupCounts as computeGroupCounts,
   historyItems,
   moveQueueItem,
@@ -367,6 +368,31 @@ export function HostProvider({ children }: { children: ReactNode }) {
 
       if (data.kind === "SYNC") {
         refreshFromStorage();
+        return;
+      }
+
+      if (data.kind === "QUEUE") {
+        const action = data.action;
+        const itemId = typeof data.itemId === "string" ? data.itemId.trim().slice(0, 96) : "";
+        if ((action !== "remove" && action !== "up" && action !== "down") || !itemId) return;
+        const result = editQueueItem(
+          stateRef.current,
+          { groupNumber: from.group, itemId, action },
+          Date.now(),
+        );
+        if (result.ok) {
+          commit(result.state);
+        } else if (result.reason !== "NO_CHANGE") {
+          relayRef.current?.send({
+            type: "TO_GUEST",
+            to: from.clientId,
+            data: {
+              kind: "NOTICE",
+              code: "QUEUE_REJECTED",
+              reason: result.reason,
+            } satisfies HostToGuestMessage,
+          });
+        }
         return;
       }
 

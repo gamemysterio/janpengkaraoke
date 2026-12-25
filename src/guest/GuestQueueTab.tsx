@@ -1,6 +1,17 @@
-import { BellRing, ListMusic, Music2, Search, Users } from "lucide-react";
+import {
+  BellRing,
+  ChevronDown,
+  ChevronUp,
+  ListMusic,
+  Music2,
+  Search,
+  Trash2,
+  Users,
+  WifiOff,
+} from "lucide-react";
 import type { PublicQueueItem } from "../db/types";
 import type { Translate } from "../i18n/i18n";
+import type { GuestQueueAction } from "../net/protocol";
 
 interface GuestQueueTabProps {
   t: Translate;
@@ -9,12 +20,35 @@ interface GuestQueueTabProps {
   playing: PublicQueueItem | null;
   nearEnd: boolean;
   clientId: string;
+  /** Relay connected and host online, so queue edits can reach the host. */
+  online: boolean;
+  onEditQueue: (action: GuestQueueAction, itemId: string) => void;
   onBrowse: () => void;
 }
 
-/** Full queue for the guest's own group: live hero + songs still waiting. */
-export function GuestQueueTab({ t, groupNumber, queue, playing, nearEnd, clientId, onBrowse }: GuestQueueTabProps) {
+const ACTION_BUTTON =
+  "inline-grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-white/10 bg-white/[0.04] text-slate-200 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/70 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30 disabled:active:scale-100";
+
+/** Full queue for the guest's own group: live hero + editable waiting songs. */
+export function GuestQueueTab({
+  t,
+  groupNumber,
+  queue,
+  playing,
+  nearEnd,
+  clientId,
+  online,
+  onEditQueue,
+  onBrowse,
+}: GuestQueueTabProps) {
   const waiting = queue.filter((item) => item.status !== "playing");
+
+  // The host only reorders songs inside the same status block (approved or pending),
+  // so the up/down buttons follow that same boundary.
+  const siblingIndex = (item: PublicQueueItem): { index: number; count: number } => {
+    const siblings = waiting.filter((row) => row.status === item.status);
+    return { index: siblings.findIndex((row) => row.id === item.id), count: siblings.length };
+  };
 
   return (
     <div className="space-y-4">
@@ -82,43 +116,103 @@ export function GuestQueueTab({ t, groupNumber, queue, playing, nearEnd, clientI
               {t("guest.resultCount", { count: waiting.length })}
             </span>
           </div>
-          <ol className="space-y-2">
+
+          {!online && (
+            <p
+              role="status"
+              className="mb-2 flex items-center gap-1.5 rounded-xl border border-gold-400/20 bg-gold-400/10 px-2.5 py-2 text-[11px] leading-snug text-gold-100"
+            >
+              <WifiOff size={12} className="shrink-0" />
+              {t("guest.queueEditOffline")}
+            </p>
+          )}
+
+          <ol className="space-y-2" data-testid="guest-queue-list">
             {waiting.slice(0, 30).map((item, index) => {
               const mine = item.clientId === clientId;
+              const { index: position, count } = siblingIndex(item);
+              const canMoveUp = online && position > 0;
+              const canMoveDown = online && position >= 0 && position < count - 1;
+              const canRemove = online;
               return (
                 <li
                   key={item.id}
-                  className={`flex items-center gap-2.5 rounded-2xl border px-2.5 py-2.5 ${
+                  data-testid="guest-queue-item"
+                  data-item-id={item.id}
+                  className={`rounded-2xl border px-2.5 py-2.5 ${
                     mine ? "border-brand-400/25 bg-brand-500/[0.07]" : "border-white/[0.06] bg-white/[0.03]"
                   }`}
                 >
-                  <span className="w-5 shrink-0 text-center font-display text-xs font-bold text-slate-500 tabular-nums">
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
-                  <div className="h-11 w-[70px] shrink-0 overflow-hidden rounded-xl bg-black/40 ring-1 ring-white/10">
-                    <img
-                      src={item.thumbnailUrl}
-                      alt=""
-                      loading="lazy"
-                      referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover"
-                    />
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-5 shrink-0 text-center font-display text-xs font-bold text-slate-500 tabular-nums">
+                      {String(index + 1).padStart(2, "0")}
+                    </span>
+                    <div className="h-11 w-[70px] shrink-0 overflow-hidden rounded-xl bg-black/40 ring-1 ring-white/10">
+                      <img
+                        src={item.thumbnailUrl}
+                        alt=""
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[12.5px] font-semibold text-slate-100" title={item.songTitle}>
+                        {item.songTitle}
+                      </p>
+                      <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
+                        <span className="truncate">{t("guest.requestedBy", { name: item.clientName })}</span>
+                        {mine && (
+                          <span className="chip chip-brand shrink-0 px-1.5 py-0.5 text-[9.5px]">
+                            {t("join.myRequest")}
+                          </span>
+                        )}
+                      </p>
+                    </div>
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[12.5px] font-semibold text-slate-100" title={item.songTitle}>
-                      {item.songTitle}
-                    </p>
-                    <p className="mt-0.5 truncate text-[11px] text-slate-500">
-                      {t("guest.requestedBy", { name: item.clientName })}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 flex-col items-end gap-1">
+
+                  <div className="mt-2 flex items-center gap-1.5 border-t border-white/[0.06] pt-2 pl-[30px]">
                     {item.status === "pending" ? (
-                      <span className="chip chip-gold">{t("join.waitingApproval")}</span>
+                      <span className="chip chip-gold shrink-0">{t("join.waitingApproval")}</span>
                     ) : (
-                      <span className="chip chip-aqua">{t("join.waiting")}</span>
+                      <span className="chip chip-aqua shrink-0">{t("join.waiting")}</span>
                     )}
-                    {mine && <span className="chip chip-brand">{t("join.myRequest")}</span>}
+                    <div className="ml-auto flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onEditQueue("up", item.id)}
+                        disabled={!canMoveUp}
+                        aria-label={t("guest.queueMoveUpAria", { title: item.songTitle })}
+                        title={t("guest.queueMoveUp")}
+                        data-testid="guest-queue-move-up"
+                        className={ACTION_BUTTON}
+                      >
+                        <ChevronUp size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onEditQueue("down", item.id)}
+                        disabled={!canMoveDown}
+                        aria-label={t("guest.queueMoveDownAria", { title: item.songTitle })}
+                        title={t("guest.queueMoveDown")}
+                        data-testid="guest-queue-move-down"
+                        className={ACTION_BUTTON}
+                      >
+                        <ChevronDown size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onEditQueue("remove", item.id)}
+                        disabled={!canRemove}
+                        aria-label={t("guest.queueRemoveAria", { title: item.songTitle })}
+                        title={t("guest.queueRemove")}
+                        data-testid="guest-queue-remove"
+                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-rose-400/25 bg-rose-500/10 px-2 text-[11px] font-semibold text-rose-200 transition hover:bg-rose-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/60 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30 disabled:active:scale-100"
+                      >
+                        <Trash2 size={13} />
+                        {t("guest.queueRemove")}
+                      </button>
+                    </div>
                   </div>
                 </li>
               );

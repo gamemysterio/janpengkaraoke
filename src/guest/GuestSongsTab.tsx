@@ -16,13 +16,18 @@ import {
   XCircle,
 } from "lucide-react";
 import type { SearchMode } from "../db/types";
+import { loadLibraryAllVersions, saveLibraryAllVersions } from "../db/localDb";
 import type { Translate } from "../i18n/i18n";
+import { Switch } from "../components/Switch";
 import { formatDuration } from "../lib/format";
 import { parseYouTubeId, searchYouTubeVideos, type YouTubeSearchResult } from "../lib/youtube";
 import { GUEST_CATEGORIES, pickRandomQuery, shuffleItems, type GuestCategoryId } from "./library";
 import type { GuestSongMeta } from "./types";
 
 type LoadStatus = "idle" | "loading" | "ready" | "error";
+
+/** The server returns up to 24 results; the scrollable playlist shows them all. */
+const RECOMMENDED_LIMIT = 24;
 
 interface GuestSongsTabProps {
   t: Translate;
@@ -130,6 +135,12 @@ export function GuestSongsTab({
   const [recStatus, setRecStatus] = useState<LoadStatus>("loading");
   const [recommended, setRecommended] = useState<YouTubeSearchResult[]>([]);
   const [shuffleTick, setShuffleTick] = useState(0);
+  /** Library/recommended switch: off = karaoke only (default), on = every version. */
+  const [libraryAllVersions, setLibraryAllVersions] = useState(loadLibraryAllVersions);
+  const changeLibraryAllVersions = (next: boolean) => {
+    setLibraryAllVersions(next);
+    saveLibraryAllVersions(next);
+  };
 
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<SearchMode>("karaoke");
@@ -170,9 +181,10 @@ export function GuestSongsTab({
     lastQueryByCategory.current[category] = pickedQuery;
 
     const controller = new AbortController();
+    const libraryMode: SearchMode = libraryAllVersions ? "normal" : "karaoke";
     setRecommended([]);
     setRecStatus("loading");
-    void searchYouTubeVideos(pickedQuery, "karaoke", controller.signal).then((result) => {
+    void searchYouTubeVideos(pickedQuery, libraryMode, controller.signal).then((result) => {
       if (controller.signal.aborted) return;
       if (result.ok) {
         setRecommended(shuffleItems(result.results));
@@ -182,7 +194,7 @@ export function GuestSongsTab({
       }
     });
     return () => controller.abort();
-  }, [category, shuffleTick]);
+  }, [category, shuffleTick, libraryAllVersions]);
 
   // ---- Search ----------------------------------------------------------
   const runSearch = async (rawQuery: string, nextMode: SearchMode) => {
@@ -366,14 +378,29 @@ export function GuestSongsTab({
 
       {/* Categories and discovery */}
       <section aria-label={t("guest.library")}>
-        <div className="mb-2 flex items-center gap-2">
-          <span className="grid h-7 w-7 place-items-center rounded-lg bg-brand-500/15 text-brand-300">
-            <Music2 size={14} />
-          </span>
-          <div className="min-w-0">
-            <h2 className="text-sm font-bold text-white">{t("guest.library")}</h2>
-            <p className="text-[10.5px] text-slate-500">{t("guest.libraryHint")}</p>
+        <div className="mb-2">
+          <div className="flex items-center gap-2">
+            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-brand-500/15 text-brand-300">
+              <Music2 size={14} />
+            </span>
+            <h2 className="min-w-0 flex-1 truncate text-sm font-bold text-white">{t("guest.library")}</h2>
+            <label
+              htmlFor="guest-library-all-versions"
+              className="flex shrink-0 cursor-pointer items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] py-1 pr-1 pl-2.5"
+            >
+              <span className="text-[10.5px] font-semibold text-slate-300" aria-hidden="true">
+                {libraryAllVersions ? t("guest.modeAll") : t("guest.modeKaraoke")}
+              </span>
+              <Switch
+                id="guest-library-all-versions"
+                checked={libraryAllVersions}
+                onChange={changeLibraryAllVersions}
+                label={t("guest.libraryVersionToggle")}
+                title={t("guest.libraryVersionToggle")}
+              />
+            </label>
           </div>
+          <p className="mt-1 text-[10.5px] leading-snug text-slate-500">{t("guest.libraryHint")}</p>
         </div>
 
         <div className="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-2" role="group" aria-label={t("guest.library")}>
@@ -462,21 +489,29 @@ export function GuestSongsTab({
             )}
 
             {recStatus === "ready" && recommended.length > 0 && (
-              <ul className="space-y-2">
-                {(category === "history" ? recommended.slice(0, 20) : recommended.slice(0, 8)).map((item) => (
-                  <li key={item.videoId}>
-                    <SongCard
-                      item={item}
-                      t={t}
-                      queued={queuedVideoIds.has(item.videoId)}
-                      adding={pendingVideoId === item.videoId}
-                      blocked={pendingVideoId !== null || !online}
-                      onAdd={() => onAdd(item.videoId)}
-                      onLyrics={() => onLyrics(toMeta(item))}
-                    />
-                  </li>
-                ))}
-              </ul>
+              <div
+                className="guest-song-scroll"
+                role="region"
+                tabIndex={0}
+                aria-label={category === "history" ? t("guest.catHistory") : t("guest.recommended")}
+                data-testid="guest-recommended-scroll"
+              >
+                <ul className="space-y-2" data-testid="guest-recommended-list">
+                  {recommended.slice(0, RECOMMENDED_LIMIT).map((item) => (
+                    <li key={item.videoId}>
+                      <SongCard
+                        item={item}
+                        t={t}
+                        queued={queuedVideoIds.has(item.videoId)}
+                        adding={pendingVideoId === item.videoId}
+                        blocked={pendingVideoId !== null || !online}
+                        onAdd={() => onAdd(item.videoId)}
+                        onLyrics={() => onLyrics(toMeta(item))}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
           </>
         ) : (

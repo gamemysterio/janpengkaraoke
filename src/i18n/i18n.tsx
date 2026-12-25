@@ -65,5 +65,8 @@ export function translateNotice(
   }
   const reasonKey = `reason.${notice.reason ?? "UNKNOWN"}` as MessageKey;
   const reason = t(reasonKey, params);
+  if (notice.code === "QUEUE_REJECTED") {
+    return { text: t("notice.queueRejected", { reason }), tone: "error", accepted: false };
+  }
   return { text: t("notice.rejected", { reason }), tone: "error", accepted: false };
 }

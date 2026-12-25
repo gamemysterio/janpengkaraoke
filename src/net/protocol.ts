@@ -6,6 +6,9 @@ import type { LyricsDisplayMode, PresenceGuest, PublicSnapshot, VideoInfo } from
 
 export type GuestStageAction = "toggle" | "next" | "previous" | "volume";
 
+/** Waiting-queue edits a guest phone may ask the host to apply. */
+export type GuestQueueAction = "remove" | "up" | "down";
+
 export const GUEST_REACTIONS = ["👏", "🔥", "🎉", "❤️", "😂", "🎆", "🕺", "💯"] as const;
 
 export type GuestReaction = (typeof GUEST_REACTIONS)[number];
@@ -29,6 +32,12 @@ export type GuestToHostMessage =
       kind: "REACTION";
       emoji: string;
     }
+  /** Edit this table's waiting queue: remove, or move a pending/approved song up/down. */
+  | {
+      kind: "QUEUE";
+      action: GuestQueueAction;
+      itemId: string;
+    }
   /** Ask the host for a fresh snapshot (on entry, reconnect and periodic refresh). */
   | {
       kind: "SYNC";
@@ -46,7 +55,7 @@ export type HostToGuestMessage =
   | { kind: "STATE"; state: PublicSnapshot }
   | {
       kind: "NOTICE";
-      code: "REQUEST_ACCEPTED" | "REQUEST_PENDING" | "REQUEST_REJECTED";
+      code: "REQUEST_ACCEPTED" | "REQUEST_PENDING" | "REQUEST_REJECTED" | "QUEUE_REJECTED";
       title?: string;
       reason?: string;
       params?: Record<string, string | number>;

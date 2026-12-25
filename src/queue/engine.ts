@@ -32,7 +32,9 @@ export type RejectReason =
   | "QUEUE_FULL"
   | "DURATION_TOO_LONG"
   | "COPYRIGHT_BLOCKED"
-  | "NOT_EMBEDDABLE";
+  | "NOT_EMBEDDABLE"
+  | "ITEM_NOT_FOUND"
+  | "ITEM_NOT_EDITABLE";
 
 export type RejectParams = Record<string, string | number>;
 
@@ -596,6 +598,68 @@ export function reorderQueueGroup(
   now: number = Date.now(),
 ): HostState {
   return applyGroupOrder(state, groupNumber, status, orderedIds, now);
+}
+
+/** Cancels a waiting (pending or approved) song. Playing and finished songs are left untouched. */
+export function removeQueueItem(state: HostState, id: string, now: number = Date.now()): HostState {
+  const item = state.queue.find((row) => row.id === id);
+  if (!item || (item.status !== "pending" && item.status !== "approved")) return state;
+  const stamp = isoNow(now);
+  const queue = trimQueue(
+    state.queue.map((row) =>
+      row.id === id ? { ...row, status: "rejected" as const, finishedAt: stamp } : row,
+    ),
+  );
+  return logEvent(
+    { ...state, queue },
+    "queue_removed",
+    `Removed "${item.songTitle}" from group ${item.groupNumber} queue`,
+    now,
+  );
+}
+
+export type QueueEditAction = "remove" | "up" | "down";
+
+export interface QueueEditInput {
+  groupNumber: number;
+  itemId: string;
+  action: QueueEditAction;
+}
+
+export type QueueEditResult =
+  | { ok: true; state: HostState; action: QueueEditAction; itemId: string }
+  | { ok: false; state: HostState; reason: "ITEM_NOT_FOUND" | "ITEM_NOT_EDITABLE" | "NO_CHANGE" };
+
+/**
+ * One guarded entry point for guest phones editing a table's waiting queue.
+ * Only that table's pending/approved songs can be removed or moved one slot
+ * inside their own status block; another table's item and the playing song
+ * are never touched.
+ */
+export function editQueueItem(
+  state: HostState,
+  input: QueueEditInput,
+  now: number = Date.now(),
+): QueueEditResult {
+  const item = state.queue.find((row) => row.id === input.itemId);
+  if (
+    !item ||
+    item.groupNumber !== input.groupNumber ||
+    item.status === "rejected" ||
+    item.status === "completed"
+  ) {
+    return { ok: false, state, reason: "ITEM_NOT_FOUND" };
+  }
+  if (item.status === "playing") {
+    return { ok: false, state, reason: "ITEM_NOT_EDITABLE" };
+  }
+  if (input.action === "remove") {
+    const next = removeQueueItem(state, item.id, now);
+    return { ok: true, state: next, action: input.action, itemId: item.id };
+  }
+  const next = moveQueueItem(state, item.id, input.action, now);
+  if (next === state) return { ok: false, state, reason: "NO_CHANGE" };
+  return { ok: true, state: next, action: input.action, itemId: item.id };
 }
 
 export function updateSettings(
