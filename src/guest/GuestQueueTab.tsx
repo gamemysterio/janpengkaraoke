@@ -2,6 +2,7 @@ import {
   BellRing,
   ChevronDown,
   ChevronUp,
+  Info,
   ListMusic,
   Music2,
   Search,
@@ -27,7 +28,7 @@ interface GuestQueueTabProps {
 }
 
 const ACTION_BUTTON =
-  "inline-grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-white/10 bg-white/[0.04] text-slate-200 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/70 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30 disabled:active:scale-100";
+  "inline-grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-white/10 bg-white/[0.04] text-slate-200 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/70 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30 disabled:active:scale-100";
 
 /** Full queue for the guest's own group: live hero + editable waiting songs. */
 export function GuestQueueTab({
@@ -171,35 +172,41 @@ export function GuestQueueTab({
                     </div>
                   </div>
 
-                  <div className="mt-2 flex items-center gap-1.5 border-t border-white/[0.06] pt-2 pl-[30px]">
+                  <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-2 border-t border-white/[0.06] pt-2 min-[360px]:pl-[30px]">
                     {item.status === "pending" ? (
                       <span className="chip chip-gold shrink-0">{t("join.waitingApproval")}</span>
                     ) : (
                       <span className="chip chip-aqua shrink-0">{t("join.waiting")}</span>
                     )}
-                    <div className="ml-auto flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => onEditQueue("up", item.id)}
-                        disabled={!canMoveUp}
-                        aria-label={t("guest.queueMoveUpAria", { title: item.songTitle })}
-                        title={t("guest.queueMoveUp")}
-                        data-testid="guest-queue-move-up"
-                        className={ACTION_BUTTON}
-                      >
-                        <ChevronUp size={15} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onEditQueue("down", item.id)}
-                        disabled={!canMoveDown}
-                        aria-label={t("guest.queueMoveDownAria", { title: item.songTitle })}
-                        title={t("guest.queueMoveDown")}
-                        data-testid="guest-queue-move-down"
-                        className={ACTION_BUTTON}
-                      >
-                        <ChevronDown size={15} />
-                      </button>
+                    <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                      {/* A lone song in its status block has nothing to swap with yet;
+                          show the explanation under the row instead of dead arrow buttons. */}
+                      {count > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onEditQueue("up", item.id)}
+                            disabled={!canMoveUp}
+                            aria-label={t("guest.queueMoveUpAria", { title: item.songTitle })}
+                            title={t("guest.queueMoveUp")}
+                            data-testid="guest-queue-move-up"
+                            className={ACTION_BUTTON}
+                          >
+                            <ChevronUp size={18} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onEditQueue("down", item.id)}
+                            disabled={!canMoveDown}
+                            aria-label={t("guest.queueMoveDownAria", { title: item.songTitle })}
+                            title={t("guest.queueMoveDown")}
+                            data-testid="guest-queue-move-down"
+                            className={ACTION_BUTTON}
+                          >
+                            <ChevronDown size={18} />
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={() => onEditQueue("remove", item.id)}
@@ -207,13 +214,26 @@ export function GuestQueueTab({
                         aria-label={t("guest.queueRemoveAria", { title: item.songTitle })}
                         title={t("guest.queueRemove")}
                         data-testid="guest-queue-remove"
-                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-rose-400/25 bg-rose-500/10 px-2 text-[11px] font-semibold text-rose-200 transition hover:bg-rose-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/60 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30 disabled:active:scale-100"
+                        className="inline-flex h-10 shrink-0 items-center justify-center gap-1 rounded-xl border border-rose-400/25 bg-rose-500/10 px-2.5 text-[11.5px] font-semibold text-rose-200 transition hover:bg-rose-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/60 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30 disabled:active:scale-100"
                       >
-                        <Trash2 size={13} />
+                        <Trash2 size={14} />
                         {t("guest.queueRemove")}
                       </button>
                     </div>
                   </div>
+                  {count <= 1 && (
+                    <p
+                      data-testid="guest-queue-move-hint"
+                      className="mt-1.5 flex items-start gap-1.5 text-[10.5px] leading-snug text-slate-400 min-[360px]:pl-[30px]"
+                    >
+                      <Info size={12} className="mt-px shrink-0 text-slate-500" aria-hidden="true" />
+                      <span>
+                        {item.status === "pending"
+                          ? t("guest.queueMoveSoloPending")
+                          : t("guest.queueMoveSoloApproved")}
+                      </span>
+                    </p>
+                  )}
                 </li>
               );
             })}
