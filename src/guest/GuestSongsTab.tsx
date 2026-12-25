@@ -69,7 +69,7 @@ function SongCard({
 }) {
   return (
     <article className="guest-song-card flex items-center gap-2.5 sm:gap-3">
-      <div className="relative h-[58px] w-[92px] shrink-0 overflow-hidden rounded-xl bg-black ring-1 ring-white/10">
+      <div className="relative h-[52px] w-[84px] shrink-0 overflow-hidden rounded-xl bg-black ring-1 ring-white/10 sm:h-[58px] sm:w-[92px]">
         <img
           src={item.thumbnailUrl}
           alt=""
@@ -264,9 +264,9 @@ export function GuestSongsTab({
   const searching = status === "loading";
 
   return (
-    <div className="space-y-4">
+    <div className="guest-songs-tab flex flex-col gap-2">
       {/* Search */}
-      <section className="glass rounded-3xl p-3.5 sm:p-4">
+      <section className="glass shrink-0 rounded-2xl p-2.5 sm:rounded-3xl sm:p-4">
         <form onSubmit={handleSubmit} role="search" aria-label={t("join.searchInputLabel")}>
           <div className="flex items-center gap-2">
             <label htmlFor="guest-song-search" className="sr-only">
@@ -302,7 +302,7 @@ export function GuestSongsTab({
             </button>
           </div>
 
-          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={toggleMode}
@@ -334,7 +334,7 @@ export function GuestSongsTab({
           {!online && (
             <p
               role="status"
-              className="mt-2.5 flex items-center gap-1.5 rounded-xl border border-gold-400/20 bg-gold-400/10 px-2.5 py-2 text-[11px] leading-snug font-medium text-gold-100"
+              className="mt-2 flex items-center gap-1.5 rounded-xl border border-gold-400/20 bg-gold-400/10 px-2.5 py-1.5 text-[11px] leading-snug font-medium text-gold-100"
             >
               <WifiOff size={12} className="shrink-0" />
               {t("guest.offlineSendHint")}
@@ -343,7 +343,7 @@ export function GuestSongsTab({
         </form>
 
         {linkOpen && (
-          <form onSubmit={handleLinkSubmit} className="mt-2.5 space-y-1.5 border-t border-white/10 pt-2.5">
+          <form onSubmit={handleLinkSubmit} className="mt-2 space-y-1.5 border-t border-white/10 pt-2">
             <div className="flex items-center gap-1.5">
               <input
                 type="text"
@@ -377,16 +377,16 @@ export function GuestSongsTab({
       </section>
 
       {/* Categories and discovery */}
-      <section aria-label={t("guest.library")}>
-        <div className="mb-2">
+      <section aria-label={t("guest.library")} className="shrink-0">
+        <div className="mb-1.5">
           <div className="flex items-center gap-2">
-            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-brand-500/15 text-brand-300">
-              <Music2 size={14} />
+            <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-brand-500/15 text-brand-300">
+              <Music2 size={13} />
             </span>
-            <h2 className="min-w-0 flex-1 truncate text-sm font-bold text-white">{t("guest.library")}</h2>
+            <h2 className="min-w-0 flex-1 truncate text-[13px] font-bold text-white">{t("guest.library")}</h2>
             <label
               htmlFor="guest-library-all-versions"
-              className="flex shrink-0 cursor-pointer items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] py-1 pr-1 pl-2.5"
+              className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] py-0.5 pr-0.5 pl-2.5"
             >
               <span className="text-[10.5px] font-semibold text-slate-300" aria-hidden="true">
                 {libraryAllVersions ? t("guest.modeAll") : t("guest.modeKaraoke")}
@@ -400,10 +400,10 @@ export function GuestSongsTab({
               />
             </label>
           </div>
-          <p className="mt-1 text-[10.5px] leading-snug text-slate-500">{t("guest.libraryHint")}</p>
+          <p className="guest-library-hint mt-0.5 text-[10.5px] leading-snug text-slate-500">{t("guest.libraryHint")}</p>
         </div>
 
-        <div className="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-2" role="group" aria-label={t("guest.library")}>
+        <div className="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1" role="group" aria-label={t("guest.library")}>
           {GUEST_CATEGORIES.map((entry) => {
             const Icon = entry.icon;
             const active = category === entry.id && status === "idle";
@@ -423,11 +423,11 @@ export function GuestSongsTab({
         </div>
       </section>
 
-      {/* Results / recommended */}
-      <section aria-live="polite" className="min-h-48">
+      {/* Results / recommended — fills the remaining phone height when the tab is docked. */}
+      <section aria-live="polite" className="guest-songs-results min-h-48">
         {status === "idle" ? (
           <>
-            <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="mb-1.5 flex shrink-0 items-center justify-between gap-2">
               <h2 className="flex items-center gap-1.5 text-[13px] font-bold text-white">
                 {category === "history" ? (
                   <History size={14} className="text-aqua-400" />
@@ -456,7 +456,7 @@ export function GuestSongsTab({
               <div className="space-y-2">
                 {[0, 1, 2].map((index) => (
                   <div key={index} className="guest-song-card animate-pulse">
-                    <div className="h-[58px] w-[92px] shrink-0 rounded-xl bg-white/10" />
+                    <div className="h-[52px] w-[84px] shrink-0 rounded-xl bg-white/10 sm:h-[58px] sm:w-[92px]" />
                     <div className="flex-1 space-y-2">
                       <div className="h-3 w-4/5 rounded bg-white/10" />
                       <div className="h-2.5 w-2/5 rounded bg-white/[0.07]" />
@@ -516,7 +516,7 @@ export function GuestSongsTab({
           </>
         ) : (
           <>
-            <div className="mb-2 flex items-center gap-1.5">
+            <div className="mb-1.5 flex shrink-0 items-center gap-1.5">
               <h2 className="min-w-0 flex-1 truncate text-[13px] font-bold text-white">
                 {t("guest.searchResultsFor", { query: searchedQuery })}
               </h2>
@@ -569,21 +569,29 @@ export function GuestSongsTab({
             )}
 
             {status === "ready" && results.length > 0 && (
-              <ul className="space-y-2">
-                {results.map((item) => (
-                  <li key={item.videoId}>
-                    <SongCard
-                      item={item}
-                      t={t}
-                      queued={queuedVideoIds.has(item.videoId)}
-                      adding={pendingVideoId === item.videoId}
-                      blocked={pendingVideoId !== null || !online}
-                      onAdd={() => onAdd(item.videoId)}
-                      onLyrics={() => onLyrics(toMeta(item))}
-                    />
-                  </li>
-                ))}
-              </ul>
+              <div
+                className="guest-song-scroll"
+                role="region"
+                tabIndex={0}
+                aria-label={t("guest.searchResultsFor", { query: searchedQuery })}
+                data-testid="guest-search-scroll"
+              >
+                <ul className="space-y-2" data-testid="guest-search-list">
+                  {results.map((item) => (
+                    <li key={item.videoId}>
+                      <SongCard
+                        item={item}
+                        t={t}
+                        queued={queuedVideoIds.has(item.videoId)}
+                        adding={pendingVideoId === item.videoId}
+                        blocked={pendingVideoId !== null || !online}
+                        onAdd={() => onAdd(item.videoId)}
+                        onLyrics={() => onLyrics(toMeta(item))}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
           </>
         )}

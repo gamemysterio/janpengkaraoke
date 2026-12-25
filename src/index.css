@@ -243,6 +243,9 @@
 
   /* Recommended playlist: keeps 10+ songs reachable inside a phone-sized scroll box. */
   .guest-song-scroll {
+    /* `position: relative` also keeps Chromium from reporting the list's scrollable
+       overflow as document scroll height (which otherwise leaves a phantom page scroll). */
+    position: relative;
     max-height: min(40rem, 68dvh);
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -291,11 +294,11 @@
   }
 
   .guest-song-card {
-    @apply rounded-2xl border border-white/[0.07] bg-white/[0.035] p-2.5;
+    @apply rounded-2xl border border-white/[0.07] bg-white/[0.035] p-2 sm:p-2.5;
   }
 
   .guest-search-input {
-    @apply h-12 w-full rounded-2xl border border-white/10 pr-3 pl-10 text-[16px] text-white outline-none transition placeholder:text-[13px] placeholder:text-slate-500 focus:border-brand-400/60 focus:ring-2 focus:ring-brand-500/20;
+    @apply h-11 w-full rounded-2xl border border-white/10 pr-3 pl-10 text-[16px] text-white outline-none transition placeholder:text-[13px] placeholder:text-slate-500 focus:border-brand-400/60 focus:ring-2 focus:ring-brand-500/20;
     -webkit-appearance: none;
     appearance: none;
     background-color: #120f1c;
@@ -308,7 +311,7 @@
   }
 
   .guest-search-submit {
-    @apply inline-grid h-12 w-12 shrink-0 place-items-center rounded-2xl text-[#1d123d] transition hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300/80 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100;
+    @apply inline-grid h-11 w-11 shrink-0 place-items-center rounded-2xl text-[#1d123d] transition hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300/80 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100;
     background: linear-gradient(160deg, #d6c9ff 0%, #a78bfa 100%);
     box-shadow:
       0 10px 22px rgba(139, 92, 246, 0.3),
@@ -346,7 +349,7 @@
   }
 
   .guest-cat-chip {
-    @apply inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 text-xs font-semibold text-slate-300 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/70 active:scale-[0.97];
+    @apply inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 text-xs font-semibold text-slate-300 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/70 active:scale-[0.97];
   }
 
   .guest-cat-chip-active {
@@ -390,6 +393,70 @@
 
   .guest-emoji-btn-pop {
     animation: guest-emoji-pop 0.28s ease-out;
+  }
+}
+
+/* ---- Guest app shell: dock the songs tab to the phone viewport ----
+   From 620px of viewport height up, the room becomes a single-screen app:
+   logo bar, compact controls, and a playlist that takes every remaining pixel
+   above the bottom nav and scrolls inside itself (no page scroll, no dead gap).
+   Shorter/landscape screens keep the normal page scroll with a bounded list. */
+@media (min-height: 620px) {
+  #root:has(.guest-room-fixed) {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+
+  .guest-room-fixed {
+    position: relative;
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
+  }
+
+  .guest-room-fixed > header {
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .guest-room-fixed > main {
+    min-height: 0;
+    overflow: hidden;
+    padding-bottom: 0.5rem;
+  }
+
+  .guest-room-fixed .guest-songs-tab {
+    flex: 1 1 0%;
+    min-height: 0;
+  }
+
+  .guest-room-fixed .guest-songs-results {
+    display: flex;
+    flex: 1 1 0%;
+    min-height: 0;
+    flex-direction: column;
+  }
+
+  .guest-room-fixed .guest-song-scroll {
+    flex: 1 1 0%;
+    min-height: 0;
+    max-height: none;
+  }
+}
+
+/* Short phones trade the library explainer line for one more song card. */
+@media (max-height: 700px) {
+  .guest-library-hint {
+    display: none;
+  }
+}
+
+/* Between 620px and 720px of viewport height the docked songs tab is tight:
+   the live "now playing" strip steps aside there (it stays on the queue and
+   controls tabs) so the playlist keeps the room. */
+@media (min-height: 620px) and (max-height: 720px) {
+  .guest-room-fixed .guest-now-playing,
+  .guest-room-fixed .guest-now-playing-empty {
+    display: none;
   }
 }
 

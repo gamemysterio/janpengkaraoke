@@ -22,7 +22,7 @@ export function GuestBottomNav({ tab, onChange, queueCount, t }: GuestBottomNavP
   return (
     <nav
       aria-label={t("guest.navLabel")}
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#0b0812]/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-12px_36px_rgba(0,0,0,0.38)] backdrop-blur-xl"
+      className="sticky bottom-0 z-40 shrink-0 border-t border-white/10 bg-[#0b0812]/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-12px_36px_rgba(0,0,0,0.38)] backdrop-blur-xl"
     >
       <div className="mx-auto flex w-full max-w-lg items-stretch gap-1 px-3 py-2">
         {TABS.map((item) => {

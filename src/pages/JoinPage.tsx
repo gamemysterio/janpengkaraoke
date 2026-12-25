@@ -677,9 +677,12 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
       : { label: t("join.waitingHost"), box: "border-gold-400/25 bg-gold-400/10 text-gold-200", icon: Loader2 };
   const PillIcon = connectionPill.icon;
   const showNav = Boolean(snapshot && groupEnabled);
+  // Dock the songs tab to the viewport so the playlist itself scrolls and fills the
+  // space between the controls and the bottom nav (inline lyrics keep normal scrolling).
+  const songsImmersive = showNav && tab === "songs" && !lyricsSong;
 
   return (
-    <div className="flex min-h-dvh flex-col">
+    <div className={`flex min-h-dvh flex-col ${songsImmersive ? "guest-room-fixed" : ""}`}>
       {/* Compact app bar */}
       <header className="sticky top-0 z-40 border-b border-white/10 bg-night-950/85 backdrop-blur-xl">
         <div className="mx-auto flex w-full max-w-xl items-center gap-2 px-4 py-2.5">
@@ -765,20 +768,20 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
       </header>
 
       {showNav ? (
-        <main className="mx-auto w-full max-w-xl flex-1 px-4 pt-3.5 pb-[calc(6.75rem+env(safe-area-inset-bottom))]">
+        <main className="mx-auto flex w-full max-w-xl flex-1 flex-col px-4 pt-2.5 pb-2">
           {/* Which table and host this phone belongs to */}
-          <div className="mb-3 flex flex-wrap items-center gap-1.5">
-            <span className="chip chip-brand">
+          <div className="mb-2 flex shrink-0 flex-nowrap items-center gap-1.5">
+            <span className="chip chip-brand shrink-0">
               <Users size={12} />
               {t("join.groupBadge", { n: groupNumber })}
             </span>
             {snapshot?.hostName && (
-              <span className="chip chip-muted max-w-[11rem]">
+              <span className="chip chip-muted min-w-0 max-w-[11rem] shrink">
                 <span className="truncate">{t("join.hostLine", { name: snapshot.hostName })}</span>
               </span>
             )}
             <span
-              className={`ml-auto inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-semibold ${connectionPill.box}`}
+              className={`ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-semibold whitespace-nowrap ${connectionPill.box}`}
             >
               <PillIcon size={11} className={PillIcon === Loader2 && relayConnected ? "animate-spin" : ""} />
               {connectionPill.label}
@@ -786,7 +789,7 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
           </div>
 
           {!hostOnline && (
-            <div className="mb-3 flex items-start gap-2.5 rounded-2xl border border-gold-400/25 bg-gold-400/10 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-gold-100">
+            <div className="mb-2 flex shrink-0 items-start gap-2.5 rounded-2xl border border-gold-400/25 bg-gold-400/10 px-3.5 py-2 text-[12px] leading-relaxed text-gold-100">
               <WifiOff size={16} className="mt-0.5 shrink-0" />
               <p>{t("join.hostOfflineDesc")}</p>
             </div>
@@ -800,7 +803,7 @@ function JoinRoom({ hostId, groupNumber, qrToken }: { hostId: string; groupNumbe
                 <div
                   ref={lyricsInlineRef}
                   data-testid="guest-song-lyrics-inline"
-                  className="mb-4 scroll-mt-20"
+                  className="mb-3 shrink-0 scroll-mt-20"
                 >
                   <KaraokeLyrics
                     key={lyricsSong.videoId}
